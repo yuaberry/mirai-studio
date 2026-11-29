@@ -158,7 +158,10 @@ const ANIME_SIGNATURE =
   '2D anime TV screencap, cel shading, FLAT COLORS ONLY, clean black lineart, simple 2-color shading, ' +
   'NO realistic skin texture, NO photorealism, NEVER realistic, manga illustration style, ' +
   'Japanese TV anime like Doga Kobo / Kyoto Animation, emphatically NOT photorealistic, ' +
-  'NOT 3d render, NOT live action, illustration'
+  'NOT 3d render, NOT live action, illustration, no watermark, no logo, no text'
+/** O gerador gratuito às vezes desenha ECOS (face duplicada) em close-ups —
+ *  estes termos medidos ao vivo reduzem o artefato. */
+const ANTI_ECHO = ', single person only, ONE character, no duplicates, no echo, no double exposure, no ghosting, no motion blur, crisp single image'
 
 /** O prompt do fundo: a locação, SEM personagem — o look noturno da referência. */
 export function backgroundPrompt(sceneLocation: string, timeOfDay: string, art: string): string {
@@ -168,13 +171,13 @@ export function backgroundPrompt(sceneLocation: string, timeOfDay: string, art: 
       ? 'fim de tarde, luz dourada baixa entrando pela janela, sombras longas, quente'
       : 'dia, luz natural suave de janela, arejado'
   // O fundo também leva a assinatura primeiro — mesmo motivo, mesmo resultado.
-  return `${ANIME_SIGNATURE}, ${sceneLocation}, ${mood}, cenário vazio sem pessoas, fundo de anime`
+  return `${ANIME_SIGNATURE}${ANTI_ECHO}, ${sceneLocation}, ${mood}, cenário vazio sem pessoas, fundo de anime`
 }
 
 /** O prompt do personagem: A ASSINATURA PRIMEIRO, depois a descrição. */
 export function characterPrompt(name: string, appearance: string, action: string, _art: string): string {
   return (
-    `${ANIME_SIGNATURE}, ` +
+    `${ANIME_SIGNATURE}${ANTI_ECHO}, ` +
     `${name}, ${appearance}, ${action}, ` +
     `isolated alone, completely EMPTY solid magenta #FF00FF chroma key background, flat background, no scenery`
   )

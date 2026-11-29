@@ -315,7 +315,16 @@ const root = GEN_ROOT
       // MEDIDO AO VIVO: o modelo 'flux' (padrão) ignora assinatura de estilo e
       // devolve semi-real ~70% das vezes. 'z-image-turbo' devolve 2D cel-shaded
       // consistently, e o magenta do chroma sai limpo. O modelo É a alavanca.
-      const res = await fetch('https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt) + '?model=z-image-turbo')
+      // nologo=true é a chave DO VENDOR para não estampar a saída (a marca
+      // d'água que o usuário viu em todo quadro vinha da URL sem este parâmetro).
+      const url = new URL('https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt))
+      url.searchParams.set('model', 'z-image-turbo')
+      url.searchParams.set('width', '1344')
+      url.searchParams.set('height', '768')
+      url.searchParams.set('seed', String(Math.floor(Math.random() * 1e9)))
+      url.searchParams.set('enhance', 'false')
+      url.searchParams.set('nologo', 'true')
+      const res = await fetch(url.toString())
         if (res.ok) {
           const bytes = Buffer.from(await res.arrayBuffer())
           if (bytes.length > 1000) {
@@ -699,6 +708,19 @@ const root = GEN_ROOT
 
   const duration = Number(spawnSync(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', finalBurned]).stdout.toString().trim())
   log(`MP4 final: ${finalBurned} — ${duration ? (duration / 60).toFixed(1) : '?'} min`)
+
+  // VERIFICAÇÃO DE ÁUDIO (o usuário reportou silêncio): medir o volume real
+  // da pista. Se estiver mudo, FALHA ALTO — não entrega vídeo sem som.
+  const probe = spawnSync(FFMPEG, ['-i', finalBurned, '-af', 'volumedetect', '-f', 'null', '-'])
+  const volOut = String(probe.stderr ?? '')
+  const meanVol = /mean_volume: (-?[\d.]+) dB/.exec(volOut)?.[1]
+  const maxVol = /max_volume: (-?[\d.]+) dB/.exec(volOut)?.[1]
+  const hasAudioStream = /Audio:/.test(String(probe.stdout)) || /Audio:/.test(volOut)
+  log(`áudio: stream=${hasAudioStream} mean=${meanVol ?? '?'}dB max=${maxVol ?? '?'}dB`)
+  if (!hasAudioStream || meanVol === undefined || Number(meanVol) <= -91) {
+    console.error('FALHA: o MP4 final está SEM ÁUDIO audível (mean=' + meanVol + 'dB). Corrija antes de entregar.')
+    process.exit(1)
+  }
 
   // ------------------------------------------------------------------ 7. dossiê
 
