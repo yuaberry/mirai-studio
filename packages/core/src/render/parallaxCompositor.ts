@@ -106,7 +106,11 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
     // A altura da tela do personagem (o "plano"): 0.6 = corpo inteiro,
     // 1.0 = cintura, 1.5 = busto, 2.2 = rosto.
     const charScale = spec.layers.characterScale ?? 1
-    const canvasH = Math.max(2, Math.round(height * 2 * charScale))
+    // O canvas do personagem TEM que ser par: em 1080p com escala 0.78 a
+    // conta dá 1684.8 → 1685 (ímpar) e o x264 aborta com "Invalid argument"
+    // (medido no teste de amostra). E o `w=-1` do scale também podia gerar
+    // largura ímpar — por isso `w=-2`, que o FFmpeg arredonda para par.
+    const canvasH = evenSize(2, height * 2 * charScale).height
     const offsetY = spec.layers.characterOffsetY ?? 0
     // A respiração: o personagem sobe e desce alguns pixels — o movimento
     // mínimo que tira a sensação de "quadro colado".
@@ -122,7 +126,7 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
         `[${index}:v]${key},format=rgba,` +
           // escala pela ALTURA do plano e centraliza numa tela transparente:
           // o enquadramento (corpo inteiro → rosto) é o `characterScale`.
-          `scale=w=-1:h=${canvasH}:flags=lanczos,` +
+          `scale=w=-2:h=${canvasH}:flags=lanczos,` +
           `pad=${width * 2}:${canvasH}:(ow-iw)/2:(oh-ih)/2:color=#00000000,` +
           `zoompan=z='1+0.22*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
       )

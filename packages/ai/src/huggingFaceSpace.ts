@@ -254,6 +254,36 @@ export function waiGenerateAdapter(id: string, baseUrl: string): SpaceAdapter {
   }
 }
 
+/**
+ * O dialeto do `votepurchase/animagine-xl-3.1` (infer): 8 campos, saída = uma
+ * imagem. Foi o espaço que ENTREGOU quando os demais negavam GPU (medido ao
+ * vivo em dez/2026): anime 2D cel-shaded, fundo branco, sem marca d'água.
+ *
+ * `randomize seed` precisa ficar DESLIGADO — ligado (o padrão do espaço) o
+ * seed pedido é ignorado e cada shot nasce com um rosto diferente.
+ */
+export function animagineInferAdapter(id: string, baseUrl: string): SpaceAdapter {
+  return {
+    id,
+    baseUrl,
+    fnName: 'infer',
+    mature: false,
+    buildData: (req) => {
+      const { width, height } = sizeOf(req)
+      return [
+        req.prompt,
+        req.negativePrompt ?? ANIME_NEGATIVE_PROMPT,
+        req.seed ?? 0,
+        false, // randomize seed = false: o seed fixo é o que segura o rosto
+        width,
+        height,
+        req.guidance ?? 7.0,
+        req.steps ?? 28,
+      ]
+    },
+  }
+}
+
 /** O dialeto do Animagine XL 4.0 (genie): 5 campos, saída = uma imagem. */
 export function animagineGenieAdapter(id: string, baseUrl: string): SpaceAdapter {
   return {
@@ -276,6 +306,8 @@ export function animagineGenieAdapter(id: string, baseUrl: string): SpaceAdapter
  * 3.1 primeiro (foi o que entregou o melhor anime), depois os Illustrious.
  */
 export const DEFAULT_ANIME_SPACES: readonly SpaceAdapter[] = [
+  // Medido ao vivo: este entregou quando todos os outros negavam GPU.
+  animagineInferAdapter('animagine-infer', 'https://votepurchase-votepurchase-animagine-xl-3-1.hf.space'),
   animagineRunAdapter('animagine-xl-3.1', 'https://asahina2k-animagine-xl-3-1.hf.space'),
   animagineRunAdapter('animagine-xl', 'https://linaqruf-animagine-xl.hf.space', 'Standard'),
   animagineGenieAdapter('animagine-xl-4.0', 'https://manjushri-animagine-xl-4-0.hf.space'),
@@ -427,6 +459,15 @@ export class AnimeSpacePool {
     if (bytes.length < 1000) {
       throw new MiraiError('AI_PROVIDER_ERROR', `${adapter.id}: o arquivo veio vazio.`, { retryable: true })
     }
+    // Um espaço "bem-sucedido" devolveu a página HTML do Gradio no lugar do
+    // PNG (medido). Sem esta checagem o HTML virava "quadro do anime".
+    if (!isImageBytes(bytes)) {
+      throw new MiraiError(
+        'AI_PROVIDER_ERROR',
+        `${adapter.id}: o download não é uma imagem (veio ${bytes.subarray(0, 12).toString('latin1')}).`,
+        { retryable: true },
+      )
+    }
     return { bytes, seed: req.seed ?? 0, url: imageUrl, effectivePrompt }
   }
 
@@ -531,6 +572,16 @@ export class HuggingFaceSpaceProvider {
     })
     return pool.generate(options)
   }
+}
+
+/** Assinatura de arquivo de imagem: PNG, JPEG, WebP ou GIF. */
+export function isImageBytes(bytes: Buffer): boolean {
+  if (bytes.length < 12) return false
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8
+  const webp = bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+  const gif = bytes.subarray(0, 3).toString('latin1') === 'GIF'
+  return png || jpeg || webp || gif
 }
 
 async function safeText(res: FetchResponse): Promise<string> {

@@ -130,6 +130,8 @@ export {
   MATURE_NEGATIVE_PROMPT,
   DEFAULT_ANIME_SPACES,
   animagineRunAdapter,
+  animagineInferAdapter,
+  isImageBytes,
   animagineGenieAdapter,
   waiGenerateAdapter,
   findImagePath,

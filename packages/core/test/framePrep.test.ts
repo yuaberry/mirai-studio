@@ -236,11 +236,40 @@ describe('compositor — chave adaptativa e enquadramento', () => {
   it('o plano do personagem define a altura da tela', () => {
     const wide = parallaxFilterComplex({ ...spec, layers: { ...spec.layers, characterScale: 0.6 } })
     const close = parallaxFilterComplex({ ...spec, layers: { ...spec.layers, characterScale: 2 } })
-    const heightOf = (f: string) => Number(/scale=w=-1:h=(\d+)/.exec(f)![1])
+    const heightOf = (f: string) => Number(/scale=w=-2:h=(\d+)/.exec(f)![1])
     expect(heightOf(close)).toBeGreaterThan(heightOf(wide))
   })
 
   it('a respiração move o personagem no tempo', () => {
     expect(parallaxFilterComplex(spec)).toContain('sin(2*PI*t/3)')
+  })
+})
+
+describe('o compositor em Full HD', () => {
+  it('nenhuma dimensão ímpar entra no grafo (o x264 aborta com ímpar)', async () => {
+    const { parallaxClipArgs } = await import('../src/render/parallaxCompositor')
+    for (const scale of [0.58, 0.78, 0.92, 1.05, 0.95, 1.3, 1.95]) {
+      const args = parallaxClipArgs('/tmp/x.mp4', {
+        preset: 'pushIn',
+        durationSec: 4,
+        fps: 24,
+        width: 1920,
+        height: 1080,
+        layers: {
+          backgroundPath: 'bg.png',
+          characterPath: 'ch.png',
+          characterHasAlpha: true,
+          characterScale: scale,
+        },
+      })
+      const graph = args.join(' ')
+      const pad = /pad=(\d+):(\d+)/.exec(graph)
+      expect(pad, `escala ${scale}`).not.toBeNull()
+      expect(Number(pad![1]) % 2, `largura do pad na escala ${scale}`).toBe(0)
+      expect(Number(pad![2]) % 2, `altura do pad na escala ${scale}`).toBe(0)
+      // o scale do personagem arredonda para par (w=-2), nunca w=-1
+      expect(graph).toContain('scale=w=-2:')
+      expect(graph).not.toContain('scale=w=-1:')
+    }
   })
 })

@@ -149,6 +149,14 @@ const PT_BR: Record<string, string> = {
   'tap to pick — the AI orients itself by these choices': 'toque para escolher — a IA se orienta por estas escolhas',
   'inspirations selected — they steer the generated frames': 'inspirações selecionadas — elas orientam os quadros gerados',
   'Hentai & mature productions': 'Hentai e produções adultas',
+  'Base anime': 'Anime base',
+  'pick a reference — the AI matches its visual language': 'escolha uma referência — a IA segue a linguagem visual dela',
+  'Import the base cast (characters only)': 'Importar o elenco da base (somente personagens)',
+  'Your story, their characters — created in the project with ready-made visual descriptors.':
+    'Sua história, os personagens deles — criados no projeto com o descritor visual pronto.',
+  'Anime definition': 'Definição do anime',
+  'resolution + image polish': 'resolução + polimento da imagem',
+  'Base cast imported': 'Elenco da base importado',
   'Hentai · adults only': 'Hentai · somente adultos',
   'Every adult anime — your productions and everything published on the site. Cards carry metadata only, never screenshots.':
     'Todo anime adulto — suas produções e tudo o que está publicado no site. Os cards mostram só metadados, nunca prints.',

@@ -833,3 +833,32 @@ Assim que o token existir: `HF_TOKEN=hf_... MIRAI_GEN_ROOT=$HOME/mirai-gen ELECT
 
 - `better-sqlite3` está no ABI do **Electron** (o app e o gerador funcionam). Para rodar a suíte do core
   sob **Node**, é preciso rebuildar para Node antes (e voltar para Electron antes de gerar).
+
+### 2026-12-05 (noite) — anime base, definição e o espaço que ENTREGA
+
+**Novos recursos (verificados ao vivo via CDP, sem screenshots):**
+- `ANIME_BASE_PRESETS` (`packages/shared/src/entities/animeBase.ts`): Re:Zero, Nagatoro-san, KONOSUBA,
+  Frieren, Violet Evergarden, My Dress-Up Darling, genérico e um seinen adulto (atrás do Mature Mode).
+  Cada base tem direção de arte/linha/paleta/luz + elenco opcional com descritor em INGLÊS (é o que o
+  gerador lê) e descrição em PT (é o que o autor lê).
+- Modal de criação: seletor **Base anime** + checkbox **"Importar o elenco da base (somente personagens)"**
+  + seletor **Definição do anime** (rascunho/TV 720p/Full HD/filme) que aplica resolução e FPS de verdade.
+- Config nova: `animeBase`, `animeBaseCast`, `qualityPreset` (todas opcionais — projetos antigos abrem).
+- `baseDirection` entra no `buildImagePrompt` (a escolha da base muda o quadro, com teste).
+- TESTE AO VIVO: projeto criado com Re:Zero + elenco → **Emilia e Rem nasceram no projeto** com os
+  descritores; manifesto gravou `animeBase: rezero`, `animeBaseCast: true`, `qualityPreset: full-hd`,
+  resolução 1920×1080. Projeto de teste apagado pelo IPC.
+
+**Pool de imagem — o espaço que funciona:**
+- `votepurchase/votepurchase-animagine-xl-3.1` :: `infer` (8 campos, Gradio 4.44, rota `/call`) ENTREGOU
+  quando todos os outros negavam GPU. `randomize seed` precisa ser `false` (senão ignora o seed).
+  Adapter `animagineInferAdapter` entrou PRIMEIRO no `DEFAULT_ANIME_SPACES`.
+- `lehehroi/Illustrious130` devolveu **HTML** no lugar do PNG → o pool agora valida assinatura de imagem
+  (`isImageBytes`: PNG/JPEG/WebP/GIF) e rejeita.
+- O endpoint `infer` NÃO adiciona quality tags: o prompt precisa trazer
+  `masterpiece, best quality, very aesthetic, absurdres` (o `run` tinha checkbox para isso).
+  Sem as tags o personagem sai lavado/rascunho; com elas o FUNDO saiu bom (noite azul + lâmpadas quentes).
+
+**Bug real de Full HD corrigido:** o compositor gerava altura ímpar (1080×2×0.78 = 1684.8 → 1685) e o
+x264 abortava com `-22 Invalid argument`. Agora `canvasH` é par (`evenSize`) e o scale usa `w=-2`
+(o FFmpeg arredonda para par). Teste novo cobre 7 escalas em 1920×1080.

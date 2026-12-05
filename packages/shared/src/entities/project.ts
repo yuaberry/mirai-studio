@@ -85,6 +85,12 @@ export const ProjectConfig = z.object({
   targetAudience: z.string().max(600).optional(),
   /** Reference works / aesthetic inspirations ("Mushishi x Violet Evergarden"). */
   inspirations: z.string().max(600).optional(),
+  /** Anime base escolhido na criação (Re:Zero, Nagatoro-san…) — guia a arte. */
+  animeBase: z.string().max(60).optional(),
+  /** Traz o ELENCO da base (o "personagens somente": história sua, elenco deles). */
+  animeBaseCast: z.boolean().optional(),
+  /** Definição do episódio (rascunho, TV 720p, Full HD, filme). */
+  qualityPreset: z.string().max(40).optional(),
   /**
    * As inspirações ESCOLHIDAS por chip (ids de INSPIRATION_PRESETS).
    * Campo separado do texto livre: projetos antigos continuam válidos, e

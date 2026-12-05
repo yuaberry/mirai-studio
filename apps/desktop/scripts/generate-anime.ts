@@ -51,7 +51,7 @@ import {
 } from '@mirai/core'
 import { AiHost } from '../src/main/ai/aiHost'
 import { AnimeSpacePool } from '@mirai/ai'
-import { ProjectConfig } from '@mirai/shared'
+import { ProjectConfig, qualityPresetById } from '@mirai/shared'
 import { STORIES, type Story, type StoryLine } from './story-data'
 
 
@@ -64,6 +64,13 @@ if (!animeArg || !(animeArg in STORIES)) {
   console.error('uso: bun scripts/generate-anime.ts --anime <nagatoro|hentai> [--downloads DIR]')
   process.exit(1)
 }
+/**
+ * A DEFINIÇÃO do episódio (a mesma que o autor escolhe no app).
+ * Antes o clipe era montado em 1014×580 e o MP4 final herdava isso — a
+ * "baixa definição" que o usuário viu. Agora a resolução vem do preset.
+ */
+const qualityArg = args.indexOf('--quality') >= 0 ? args[args.indexOf('--quality') + 1] : 'full-hd'
+const QUALITY = qualityPresetById(qualityArg)
 const story: Story = STORIES[animeArg]!
 /** O episódio adulto só usa os espaços que permitem NSFW (e o elenco é adulto). */
 const MATURE = animeArg === 'hentai'
@@ -532,8 +539,8 @@ const root = GEN_ROOT
         preset: motion === 'locked' ? 'pushIn' : motion,
         durationSec,
         fps: 24,
-        width: 1014,
-        height: 580,
+        width: QUALITY.width,
+        height: QUALITY.height,
         layers: {
           backgroundPath: bgFile,
           characterPath: characterPath ?? undefined,
@@ -557,8 +564,8 @@ const root = GEN_ROOT
           preset: 'pushIn',
           durationSec,
           fps: 24,
-          width: 1014,
-          height: 580,
+          width: QUALITY.width,
+          height: QUALITY.height,
           layers: { backgroundPath: bgFile },
         },
         'DRAFT',
@@ -571,6 +578,7 @@ const root = GEN_ROOT
 
   // ------------------------------------------------------------------ 3. camadas
 
+  log(`definição: ${QUALITY.label} — ${QUALITY.width}x${QUALITY.height} · crf ${QUALITY.crf} · ${QUALITY.steps} passos`)
   log('=== FASE 3: FUNDOS DE CENA (3 ângulos de arte por cena) ===')
   let frameFailures = 0
 
@@ -615,6 +623,8 @@ const root = GEN_ROOT
           seed,
           width: size.width,
           height: size.height,
+          steps: QUALITY.steps,
+          guidance: QUALITY.guidance,
           mature: MATURE,
         })
         if (result.bytes.length > 1000) {
@@ -994,7 +1004,7 @@ const root = GEN_ROOT
     '-i', videoOnly,
     '-i', audioPadded,
     '-vf', `subtitles='${assPath}'`,
-    '-c:v', 'libx264', '-tune', 'animation', '-preset', 'slow', '-crf', '18', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+    '-c:v', 'libx264', '-tune', 'animation', '-preset', 'slow', '-crf', String(QUALITY.crf), '-profile:v', 'high', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '192k',
     '-movflags', '+faststart',
     finalBurned,

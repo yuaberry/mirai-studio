@@ -158,3 +158,19 @@ describe('as escolhas do autor chegam ao quadro (lacuna fechada)', () => {
     expect(prompt).not.toContain('undefined')
   })
 })
+
+describe('o anime base entra no prompt (não fica só no manifesto)', () => {
+  it('a direção da base escolhida aparece no quadro', () => {
+    const prompt = buildImagePrompt({
+      ...DATA,
+      baseDirection: 'School romantic-comedy anime, playful teasing energy, frequent blush stickers. Palette: warm school palette.',
+    })
+    expect(prompt).toContain('ANIME BASE')
+    expect(prompt).toContain('playful teasing energy')
+    expect(prompt).toContain('warm school palette')
+  })
+
+  it('sem base escolhida, o bloco não existe', () => {
+    expect(buildImagePrompt(DATA)).not.toContain('ANIME BASE')
+  })
+})

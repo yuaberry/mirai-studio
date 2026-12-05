@@ -17,6 +17,11 @@ import {
   PROJECT_PRESETS,
   filterInspirations,
   type ProjectPreset,
+
+  ANIME_QUALITY_PRESETS,
+  animeBaseById,
+  filterAnimeBases,
+  qualityPresetById,
 } from '@mirai/shared'
 import { Modal } from '../../system/Modal'
 import { Button, FieldError, Input, Label, Select, Textarea } from '../../system/ui'
@@ -46,6 +51,12 @@ interface FormState {
   inspirations: string
   /** As inspirações escolhidas por chip (ids de INSPIRATION_PRESETS). */
   inspirationRefs: string[]
+  /** O anime base escolhido (Re:Zero, Nagatoro-san…) — guia a arte. */
+  animeBase: string
+  /** Traz o elenco da base ("personagens somente"). */
+  animeBaseCast: boolean
+  /** A definição do episódio (rascunho / TV / Full HD / filme). */
+  qualityPreset: string
   setting: string
   endingVision: string
   episodeLengthMinutes: string
@@ -61,6 +72,7 @@ function toggleGenre(list: string[], genre: string): string[] {
 }
 
 const RESOLUTIONS: Record<string, { width: number; height: number }> = {
+  '1280x720 (HD)': { width: 1280, height: 720 },
   '1920x1080 (Full HD)': { width: 1920, height: 1080 },
   '2560x1440 (QHD)': { width: 2560, height: 1440 },
   '3840x2160 (4K)': { width: 3840, height: 2160 },
@@ -95,6 +107,9 @@ const EMPTY_FORM: FormState = {
   targetAudience: '',
   inspirations: '',
   inspirationRefs: [],
+  animeBase: 'generic-tv',
+  animeBaseCast: false,
+  qualityPreset: 'tv-hd',
   setting: '',
   endingVision: '',
   episodeLengthMinutes: '',
@@ -242,6 +257,9 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
       contentRating: (form.contentRating as 'ALL' | '7+' | '13+' | '16+' | '18+') ?? undefined,
       targetAudience: form.targetAudience.trim() || undefined,
       inspirations: form.inspirations.trim() || undefined,
+      animeBase: form.animeBase || undefined,
+      animeBaseCast: form.animeBaseCast || undefined,
+      qualityPreset: form.qualityPreset || undefined,
       inspirationRefs: form.inspirationRefs.length > 0 ? form.inspirationRefs : undefined,
       setting: form.setting.trim() || undefined,
       endingVision: form.endingVision.trim() || undefined,
@@ -258,6 +276,9 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
     setFieldErrors(errors)
     if (!parsed.success || Object.keys(errors).length > 0) return
 
+    // Capturado ANTES do submit: o formulário é limpo no sucesso.
+    const chosenBase = animeBaseById(form.animeBase)
+    const wantsBaseCast = form.animeBaseCast
     const briefPayload = notes
       ? {
           notesText: notes.combined,
@@ -280,6 +301,38 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
             onSuccess: () => {
               setView('overview')
               onClose()
+              // O ELENCO DA BASE ("personagens somente"): personagens reais
+              // criados no projeto, com o descritor visual em inglês que o
+              // gerador de imagem lê e a descrição em PT para o autor.
+              if (wantsBaseCast && chosenBase && chosenBase.cast.length > 0) {
+                void (async () => {
+                  let created = 0
+                  for (const member of chosenBase.cast) {
+                    try {
+                      await invoke('characters:create', {
+                        input: {
+                          name: member.name,
+                          role: member.role,
+                          appearance: member.appearanceEn,
+                          personality: member.personality,
+                          bio: member.appearancePt,
+                          status: 'DRAFT',
+                        },
+                      })
+                      created += 1
+                    } catch {
+                      /* um personagem que falha não impede os demais */
+                    }
+                  }
+                  if (created > 0) {
+                    toast({
+                      kind: 'success',
+                      title: tr('Base cast imported'),
+                      description: `${created}/${chosenBase.cast.length} — ${chosenBase.label}`,
+                    })
+                  }
+                })()
+              }
               setForm({ ...EMPTY_FORM })
               // The AI adapts the author's document into the project.
               if (briefPayload) {
@@ -495,6 +548,39 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
         </div>
 
         <div>
+          <Label>
+            {tr('Base anime')}
+            <span className="ml-2 font-normal text-mirai-faint">
+              {tr('pick a reference — the AI matches its visual language')}
+            </span>
+          </Label>
+          <Select id="np-anime-base" value={form.animeBase} onChange={(e) => set('animeBase', e.target.value)}>
+            {filterAnimeBases(matureEnabled).map((base) => (
+              <option key={base.id} value={base.id}>
+                {base.label}
+              </option>
+            ))}
+          </Select>
+          <p className="mt-1 text-[10px] text-mirai-faint">{animeBaseById(form.animeBase)?.summary}</p>
+          {(animeBaseById(form.animeBase)?.cast.length ?? 0) > 0 && (
+            <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-md border border-mirai-line bg-mirai-panel p-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={form.animeBaseCast}
+                onChange={(e) => setForm((f) => ({ ...f, animeBaseCast: e.target.checked }))}
+              />
+              <span className="text-[11px] text-mirai-dim">
+                {tr('Import the base cast (characters only)')}
+                <span className="mt-0.5 block text-[10px] text-mirai-faint">
+                  {tr('Your story, their characters — created in the project with ready-made visual descriptors.')}
+                </span>
+              </span>
+            </label>
+          )}
+        </div>
+
+        <div>
           <Label htmlFor="np-title">{tr('Work title')}</Label>
           <Input
             id="np-title"
@@ -592,6 +678,36 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
               </option>
             ))}
           </Select>
+        </div>
+
+        <div>
+          <Label htmlFor="np-quality">
+            {tr('Anime definition')}
+            <span className="ml-2 font-normal text-mirai-faint">{tr('resolution + image polish')}</span>
+          </Label>
+          <Select
+            id="np-quality"
+            value={form.qualityPreset}
+            onChange={(e) => {
+              const q = qualityPresetById(e.target.value)
+              setForm((f) => ({
+                ...f,
+                qualityPreset: q.id,
+                // A definição escolhida ajusta a resolução e o FPS de verdade.
+                resolution:
+                  Object.entries(RESOLUTIONS).find(([, r]) => r.width === q.width && r.height === q.height)?.[0] ??
+                  f.resolution,
+                fps: String(q.fps),
+              }))
+            }}
+          >
+            {ANIME_QUALITY_PRESETS.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.label}
+              </option>
+            ))}
+          </Select>
+          <p className="mt-1 text-[10px] text-mirai-faint">{qualityPresetById(form.qualityPreset).summary}</p>
         </div>
 
         <div>

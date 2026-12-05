@@ -32,7 +32,7 @@ import {
 } from '@mirai/shared'
 import { assertExplicitCastAllowed, maturePipelineActive, VoicePolish } from '@mirai/core'
 import { planEpisodeFromRuntime } from '@mirai/shared'
-import { inspirationDirections } from '@mirai/shared'
+import { inspirationDirections, animeBaseDirection } from '@mirai/shared'
 import type { DossierAiSections, DossierData } from '@mirai/core'
 import {
   ModelRegistry,
@@ -529,6 +529,7 @@ export class AiHost {
         consistencyLock,
         imageB64,
         inspirationDirections: inspirationDirections(ctx.manifest.config.inspirationRefs ?? []),
+        baseDirection: animeBaseDirection(ctx.manifest.config.animeBase) ?? undefined,
         genres: ctx.manifest.config.genres ?? [],
       }),
       'MOTION: animate with the camera movement above, subtle natural motion, stable character design across all frames, 24fps, no text overlays, no scene cuts, no watermark, no logo.',
@@ -2210,6 +2211,7 @@ export class AiHost {
       // As inspirações e os gêneros do autor chegam ao quadro (lacuna
       // fechada: antes só iam para o dossiê).
       inspirationDirections: inspirationDirections(ctx.manifest.config.inspirationRefs ?? []),
+      baseDirection: animeBaseDirection(ctx.manifest.config.animeBase) ?? undefined,
       genres: ctx.manifest.config.genres ?? [],
     })
     // Pro: the adults-only policy is enforced in code before any mature prompt.

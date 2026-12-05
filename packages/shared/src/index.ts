@@ -281,6 +281,15 @@ export {
   cueAt,
 } from './entities/subtitle'
 export type { SubtitleCue } from './entities/subtitle'
+export {
+  ANIME_BASE_PRESETS,
+  ANIME_QUALITY_PRESETS,
+  animeBaseById,
+  animeBaseDirection,
+  filterAnimeBases,
+  qualityPresetById,
+} from './entities/animeBase'
+export type { AnimeBasePreset, AnimeBaseCastMember, AnimeQualityPreset } from './entities/animeBase'
 export { ANIME_GENRES, HOT_GENRES } from './entities/genres'
 export type { AnimeGenre } from './entities/genres'
 export { INSPIRATION_PRESETS, filterInspirations, inspirationDirections } from './entities/inspirations'

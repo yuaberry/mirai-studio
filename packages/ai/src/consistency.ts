@@ -48,6 +48,11 @@ export interface ConsistencyData {
    * imagem.
    */
   inspirationDirections?: string[]
+  /**
+   * A direção do ANIME BASE que o autor escolheu (Re:Zero, Nagatoro-san…).
+   * Sem isto, a escolha ficava só no manifesto e o quadro não mudava.
+   */
+  baseDirection?: string
   /** Os gêneros declarados do projeto — o contrato de tom e de conteúdo. */
   genres?: string[]
 }
@@ -96,6 +101,14 @@ export function buildImagePrompt(data: ConsistencyData): string {
   if (sb.backgrounds) styleLines.push(`Backgrounds: ${sb.backgrounds}`)
   if (styleLines.length > 0) {
     sections.push(`STYLE (canon — never deviate):\n${styleLines.map((l) => `- ${l}`).join('\n')}`)
+  }
+
+  // ---- 4b-0. o ANIME BASE escolhido na criação do projeto
+  if (data.baseDirection && data.baseDirection.trim().length > 0) {
+    sections.push(
+      `ANIME BASE (the reference production the author picked at project creation — match this visual language):\n` +
+        data.baseDirection.trim(),
+    )
   }
 
   // ---- 4c. as inspirações que o autor escolheu (direção explícita de arte)
