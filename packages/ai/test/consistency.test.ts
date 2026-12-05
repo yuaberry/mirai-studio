@@ -130,3 +130,31 @@ describe('draftScreenplayInstruction', () => {
     expect(instruction).toContain('INT./EXT.')
   })
 })
+
+describe('as escolhas do autor chegam ao quadro (lacuna fechada)', () => {
+  it('as inspirações escolhidas entram no prompt de imagem', () => {
+    const prompt = buildImagePrompt({
+      ...DATA,
+      inspirationDirections: [
+        '2D Japanese TV anime keyframe, cel shading with two flat shadow tones',
+        'Night-time cinematography, blue moonlight against warm interior lamps',
+      ],
+    })
+    expect(prompt).toContain("AUTHOR'S CHOSEN INSPIRATIONS")
+    expect(prompt).toContain('cel shading with two flat shadow tones')
+    expect(prompt).toContain('blue moonlight against warm interior lamps')
+  })
+
+  it('os gêneros do projeto viram contrato de tom no prompt', () => {
+    const prompt = buildImagePrompt({ ...DATA, genres: ['Isekai', 'Psychological'] })
+    expect(prompt).toContain('GENRE CONTRACT')
+    expect(prompt).toContain('Isekai, Psychological')
+  })
+
+  it('sem escolhas, nenhum bloco vazio (ou "undefined") entra no prompt', () => {
+    const prompt = buildImagePrompt(DATA)
+    expect(prompt).not.toContain("AUTHOR'S CHOSEN INSPIRATIONS")
+    expect(prompt).not.toContain('GENRE CONTRACT')
+    expect(prompt).not.toContain('undefined')
+  })
+})

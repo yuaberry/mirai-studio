@@ -38,6 +38,18 @@ export interface ConsistencyData {
   mature?: boolean
   consistencyLock?: ConsistencyLock
   imageB64?: string
+  /**
+   * As direções de arte das inspirações que o autor ESCOLHEU ao criar o
+   * projeto (resolvidas de INSPIRATION_PRESETS).
+   *
+   * LACUNA FECHADA: antes disto, `config.inspirations` e `config.genres`
+   * iam só para o dossiê e para a análise de notas — o quadro gerado não
+   * mudava em nada. É este campo que faz a escolha do usuário aparecer na
+   * imagem.
+   */
+  inspirationDirections?: string[]
+  /** Os gêneros declarados do projeto — o contrato de tom e de conteúdo. */
+  genres?: string[]
 }
 
 /**
@@ -84,6 +96,22 @@ export function buildImagePrompt(data: ConsistencyData): string {
   if (sb.backgrounds) styleLines.push(`Backgrounds: ${sb.backgrounds}`)
   if (styleLines.length > 0) {
     sections.push(`STYLE (canon — never deviate):\n${styleLines.map((l) => `- ${l}`).join('\n')}`)
+  }
+
+  // ---- 4c. as inspirações que o autor escolheu (direção explícita de arte)
+  const directions = (data.inspirationDirections ?? []).filter((d) => d.trim().length > 0)
+  if (directions.length > 0) {
+    sections.push(
+      `AUTHOR'S CHOSEN INSPIRATIONS (these were picked at project creation — follow them closely):\n` +
+        directions.map((d) => `- ${d}`).join('\n'),
+    )
+  }
+  const genres = (data.genres ?? []).filter((g) => g.trim().length > 0)
+  if (genres.length > 0) {
+    sections.push(
+      `GENRE CONTRACT: this production is ${genres.join(', ')}. Keep the tone, framing and ` +
+        `content consistent with those genres — do not drift into another kind of production.`,
+    )
   }
 
   // ---- 4b. studio consistency lock: model sheets + palette hex + character canon

@@ -767,3 +767,69 @@ When continuing from this file after context compaction:
 
 *Repository: https://github.com/yuaberry/mirai-studio*
 *Website: https://yuaberry.github.io/mirai-studio*
+
+---
+
+## SESSION 2026-12-05 — motor de anime trocado (pool Gradio/HF) + seção Hentai + inspirações
+
+### O que mudou de verdade
+
+1. **Motor de imagem novo: `packages/ai/src/huggingFaceSpace.ts`**
+   - `AnimeSpacePool`: rodízio entre espaços Gradio públicos (Animagine XL 3.1/4.0, WAI-Illustrious),
+     autodetecção do prefixo da API (`/call` vs `/gradio_api/call` — cada versão do Gradio publica um),
+     cooldown por espaço, erro final com TODOS os motivos.
+   - `HF_TOKEN` (conta gratuita) entra como `Bearer` — é o que aumenta a cota do ZeroGPU.
+   - `MATURE_NEGATIVE_PROMPT`: tira o `nsfw` (senão o modelo censura a cena) e mantém as travas
+     `loli, child, underage, minor` — produção adulta só com elenco adulto.
+   - `pickAspect()`: cada espaço recebe um aspectRatio que ELE aceita (a lista do WAI não tem "1344 x 768").
+   - Testes: `test/huggingFaceSpace.test.ts` (8) + `test/animeSpacePool.test.ts` (8) — 146 testes do pacote verdes.
+
+2. **Gerador (`apps/desktop/scripts/generate-anime.ts`) reescrito na fase 3/5**
+   - Saiu a folha única por personagem. Entra **arte própria POR SHOT** (`characterShotPrompt`):
+     enquadramento do plano (corpo/cintura/busto/rosto) + expressão da fala, fundo branco,
+     recorte por inundação, parallax real. Seed FIXO por personagem (é o que segura o rosto).
+   - Prompts 100% em INGLÊS (tags booru): `visualDescriptorEn` agora com `1boy/1girl` (+ `adult` no +18),
+     `locationEn()` traduz as locações, `expressionFor()` em inglês e SEM sensualidade fora do +18.
+   - Saiu toda a remoção de marca d'água: o espaço devolve PNG limpo, e a remoção antiga estragava a arte.
+   - Fallback por shot: se o clipe com personagem falha, o plano do cenário entra (sem buraco no episódio).
+
+3. **App: seção Hentai/+18 no Hub** (`HentaiSection.tsx` novo)
+   - Lista produções locais 18+ (ou com gênero adulto) E os animes publicados no servidor (`server:browse`).
+   - **Zero imagens** (verificado ao vivo via CDP): só metadados — título, autor, tags, downloads.
+   - NÃO exige Pro para LISTAR (o Mature Mode continua exigido para CRIAR conteúdo adulto).
+   - `ProjectSummary` ganhou `genres`/`contentRating` (lidos do manifesto em `ProjectService.enrichSummary`).
+   - Cards do Hub ganharam selo **18+** e as tags do projeto.
+
+4. **Seletor de inspirações** (`packages/shared/src/entities/inspirations.ts` + chips no `NewProjectModal`)
+   - `inspirationRefs` no `ProjectConfig` (campo NOVO — não quebra projetos antigos).
+   - FECHADA A LACUNA: `genres`/`inspirations` agora chegam ao `buildImagePrompt` (antes só iam ao dossiê).
+   - Testes novos em `packages/ai/test/consistency.test.ts` cobrindo os dois blocos.
+
+### Medido ao vivo (não é suposição)
+
+- Animagine XL 3.1 devolve **anime 2D cel-shaded real, SEM marca d'água**, em 6–9 s por quadro.
+- **Mesmo seed + cena diferente = mesmo rosto** (testado com 2 cenas: sala de aula à noite e terraço ao pôr do sol).
+- **Cota ZeroGPU anônima esgotada**: depois de 3 imagens, TODOS os espaços passaram a responder
+  `event: error / data: null` — inclusive para payload inválido e em outro dia. A função SEM GPU do
+  mesmo espaço (`load_example`) continua respondendo, ou seja: o espaço está vivo, a GPU é negada.
+- 439 espaços sondados: **nenhum com GPU dedicada** (todos ZeroGPU ou CPU) → não há como fugir da cota por espaço.
+- Máquina do usuário: sem GPU utilizável (driver NVIDIA fora), 4 núcleos/7 GB → SDXL local inviável.
+
+### BLOQUEIO ATUAL (a entrega dos 2 animes)
+
+A geração em escala precisa do **token gratuito do Hugging Face** (`HF_TOKEN`), porque a cota anônima
+do ZeroGPU está esgotada. Sem ele o pool falha alto com o motivo (não entrega quadro pior de outro modelo).
+Assim que o token existir: `HF_TOKEN=hf_... MIRAI_GEN_ROOT=$HOME/mirai-gen ELECTRON_RUN_AS_NODE=1
+./node_modules/.bin/electron out/gen/gen-both.cjs --anime nagatoro` (de dentro de `apps/desktop`).
+
+### Verificação ao vivo do app (CDP, sem screenshots)
+
+- Seção `HENTAI · ADULTS ONLY` renderiza com o card da produção +18, **0 `<img>`**, selo 18+ e tags.
+- Seletor de inspirações: 15 chips (sem Mature Mode), clique alterna o estado ativo.
+- `projects:create` aceita `inspirationRefs`; `projects:list` devolve `genres`/`contentRating`.
+- Projeto de teste removido pelo IPC `projects:delete` (arquivos apagados).
+
+### Ambiente
+
+- `better-sqlite3` está no ABI do **Electron** (o app e o gerador funcionam). Para rodar a suíte do core
+  sob **Node**, é preciso rebuildar para Node antes (e voltar para Electron antes de gerar).

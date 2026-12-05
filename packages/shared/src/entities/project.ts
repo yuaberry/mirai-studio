@@ -85,6 +85,12 @@ export const ProjectConfig = z.object({
   targetAudience: z.string().max(600).optional(),
   /** Reference works / aesthetic inspirations ("Mushishi x Violet Evergarden"). */
   inspirations: z.string().max(600).optional(),
+  /**
+   * As inspirações ESCOLHIDAS por chip (ids de INSPIRATION_PRESETS).
+   * Campo separado do texto livre: projetos antigos continuam válidos, e
+   * as escolhas chegam ao prompt de imagem pelo `buildImagePrompt`.
+   */
+  inspirationRefs: z.array(z.string().max(60)).max(20).optional(),
   /** World & era ("Taishō-era Kyoto with spirit telegraphy"). */
   setting: z.string().max(600).optional(),
   /** Where the story LANDS — the ending the author is building toward. */
@@ -130,6 +136,13 @@ export const ProjectSummary = z.object({
   updatedAt: zIsoDate,
   lastOpenedAt: zIsoDate.nullable(),
   appVersion: z.string(),
+  /**
+   * As tags do projeto (lidas do manifesto) — o Hub separa a seção adulta
+   * por elas. O registro não guarda gênero; o manifesto guarda.
+   */
+  genres: z.array(z.string()).default([]),
+  /** A classificação declarada: "18+" coloca a produção na seção adulta. */
+  contentRating: z.enum(CONTENT_RATINGS).optional(),
 })
 export type ProjectSummary = z.infer<typeof ProjectSummary>
 

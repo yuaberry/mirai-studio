@@ -145,6 +145,27 @@ const PT_BR: Record<string, string> = {
   'Target audience': 'Público-alvo',
   'e.g. shounen 14-19 · seinen adults · josei 25+': 'ex.: shounen 14-19 · seinen adultos · josei 25+',
   'References & inspirations': 'Referências e inspirações',
+  'Inspirations for the AI': 'Inspirações para a IA',
+  'tap to pick — the AI orients itself by these choices': 'toque para escolher — a IA se orienta por estas escolhas',
+  'inspirations selected — they steer the generated frames': 'inspirações selecionadas — elas orientam os quadros gerados',
+  'Hentai & mature productions': 'Hentai e produções adultas',
+  'Hentai · adults only': 'Hentai · somente adultos',
+  'Every adult anime — your productions and everything published on the site. Cards carry metadata only, never screenshots.':
+    'Todo anime adulto — suas produções e tudo o que está publicado no site. Os cards mostram só metadados, nunca prints.',
+  'syncing the site…': 'sincronizando o site…',
+  'No adult anime yet': 'Nenhum anime adulto ainda',
+  'No local production is rated 18+, and the publishing server is not reachable. Create an 18+ project to fill this section.':
+    'Nenhuma produção local é +18 e o servidor de publicação não está acessível. Crie um projeto +18 para preencher esta seção.',
+  'Create a project with an adult genre (Hentai, Erotica…) to see it here.':
+    'Crie um projeto com gênero adulto (Hentai, Erotica…) para vê-lo aqui.',
+  'Your productions': 'Suas produções',
+  'Published on the site': 'Publicados no site',
+  'on the site': 'no site',
+  'All the 18+ productions in this library, in one place. No screenshots or prints are shown here.':
+    'Todas as produções +18 desta biblioteca, em um só lugar. Nenhuma captura ou print é exibido aqui.',
+  'No mature productions yet': 'Nenhuma produção adulta ainda',
+  'Create an 18+ project (Mature Content Mode is on) and it appears here automatically.':
+    'Crie um projeto +18 (com o Mature Content Mode ligado) e ele aparece aqui automaticamente.',
   'e.g. Mushishi x Violet Evergarden': 'ex.: Mushishi x Violet Evergarden',
   'World & era': 'Mundo e época',
   'e.g. Taishō-era Kyoto with spirit telegraphy': 'ex.: Quioto da era Taishō com telégrafo espiritual',

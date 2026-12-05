@@ -57,8 +57,26 @@ export {
   parallaxFilterComplex,
   backgroundPrompt,
   characterPrompt,
+  characterSheetPrompt,
+  characterShotPrompt,
+  SHOT_FRAMING,
+  sceneBackgroundPrompt,
 } from './render/parallaxCompositor'
+export type { ShotFraming } from './render/parallaxCompositor'
 export type { ParallaxSpec, ParallaxLayerSpec } from './render/parallaxCompositor'
+export {
+  chromaKeyFilter,
+  cutoutBackground,
+  delogoFilter,
+  detectBackdropColor,
+  fillLogoWithColor,
+  logoBox,
+  imageStdDev,
+  logoPixelRatio,
+  regionChangedRatio,
+  rgbToHex,
+} from './render/framePrep'
+export type { Rgb, Box } from './render/framePrep'
 export type { SyncAgentOptions } from './collaboration/syncAgent'
 export type { CameraMotionPreset, CameraMotionSpec } from './render/cameraMotion'
 export { ffmpegBin, ffprobeBin, ffmpegSource } from './render/ffmpegBin'

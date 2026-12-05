@@ -15,6 +15,7 @@ import {
   MiraiError,
   ProjectConfig,
   PROJECT_PRESETS,
+  filterInspirations,
   type ProjectPreset,
 } from '@mirai/shared'
 import { Modal } from '../../system/Modal'
@@ -43,6 +44,8 @@ interface FormState {
   /* v0.18+ complete brief — the author's IP answers (all optional). */
   targetAudience: string
   inspirations: string
+  /** As inspirações escolhidas por chip (ids de INSPIRATION_PRESETS). */
+  inspirationRefs: string[]
   setting: string
   endingVision: string
   episodeLengthMinutes: string
@@ -91,6 +94,7 @@ const EMPTY_FORM: FormState = {
   contentRating: '13+',
   targetAudience: '',
   inspirations: '',
+  inspirationRefs: [],
   setting: '',
   endingVision: '',
   episodeLengthMinutes: '',
@@ -238,6 +242,7 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
       contentRating: (form.contentRating as 'ALL' | '7+' | '13+' | '16+' | '18+') ?? undefined,
       targetAudience: form.targetAudience.trim() || undefined,
       inspirations: form.inspirations.trim() || undefined,
+      inspirationRefs: form.inspirationRefs.length > 0 ? form.inspirationRefs : undefined,
       setting: form.setting.trim() || undefined,
       endingVision: form.endingVision.trim() || undefined,
       episodeLengthMinutes: form.episodeLengthMinutes === '' ? undefined : Number(form.episodeLengthMinutes),
@@ -694,6 +699,53 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
                 value={form.inspirations}
                 onChange={(e) => set('inspirations', e.target.value)}
               />
+            </div>
+
+            {/* O seletor de inspirações: a escolha vai para o PROMPT DE
+                IMAGEM (buildImagePrompt), então ela muda o quadro gerado —
+                não é só um campo de texto que o gerador ignora. */}
+            <div>
+              <Label>
+                {tr('Inspirations for the AI')}
+                <span className="ml-2 font-normal text-mirai-faint">
+                  {tr('tap to pick — the AI orients itself by these choices')}
+                </span>
+              </Label>
+              <div className="mt-1 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-md border border-mirai-line bg-mirai-panel p-2">
+                {filterInspirations(matureEnabled).map((preset) => {
+                  const active = form.inspirationRefs.includes(preset.id)
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      title={preset.direction}
+                      onClick={() =>
+                        setForm((f) => {
+                          const selected = f.inspirationRefs
+                          const next = selected.includes(preset.id)
+                            ? selected.filter((id) => id !== preset.id)
+                            : selected.length >= 20
+                              ? selected
+                              : [...selected, preset.id]
+                          return { ...f, inspirationRefs: next }
+                        })
+                      }
+                      className={`rounded-full border px-2.5 py-1 text-[10px] transition-all duration-[var(--motion-ms)] ${
+                        active
+                          ? 'border-mirai-accent bg-mirai-accent/15 text-mirai-accent'
+                          : 'border-mirai-line bg-mirai-bg text-mirai-dim hover:border-mirai-accent/40 hover:text-mirai-text'
+                      }`}
+                    >
+                      {preset.mature ? '18+ ' : ''}{preset.label}
+                    </button>
+                  )
+                })}
+              </div>
+              {form.inspirationRefs.length > 0 && (
+                <p className="mt-1 text-[10px] text-mirai-faint">
+                  {form.inspirationRefs.length} {tr('inspirations selected — they steer the generated frames')}
+                </p>
+              )}
             </div>
             <div className="col-span-2">
               <Label htmlFor="np-setting">{tr('World & era')}</Label>

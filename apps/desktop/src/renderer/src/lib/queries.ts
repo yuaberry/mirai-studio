@@ -67,6 +67,23 @@ export function useProjects(includeArchived: boolean) {
   })
 }
 
+/**
+ * O catálogo do "site" (o servidor de publicação configurado).
+ *
+ * A seção Hentai lista TUDO o que está no site — não só os projetos locais.
+ * Quando não há servidor configurado/alcançável, a query falha de propósito
+ * e a UI mostra apenas as produções locais (sem fingir catálogo vazio).
+ */
+export function useServerCatalog(enabled: boolean) {
+  return useQuery({
+    queryKey: ['server-catalog'],
+    queryFn: () => invoke('server:browse'),
+    enabled,
+    retry: 1,
+    staleTime: 60_000,
+  })
+}
+
 export function useCurrentProject() {
   return useQuery({
     queryKey: queryKeys.currentProject,

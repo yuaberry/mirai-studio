@@ -21,7 +21,7 @@
  * Nada de mock: cada fase toca o provider/encoder real e falha alto com o
  * motivo quando o mundo real recusa.
  */
-import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, statSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -41,12 +41,16 @@ import {
   SettingsService,
   CredentialStore,
   suggestMotion,
-  backgroundPrompt,
-  characterPrompt,
+  characterShotPrompt,
+  SHOT_FRAMING,
+  sceneBackgroundPrompt,
   parallaxClipArgs,
+  cutoutBackground,
+  imageStdDev,
   type AppDirs,
 } from '@mirai/core'
 import { AiHost } from '../src/main/ai/aiHost'
+import { AnimeSpacePool } from '@mirai/ai'
 import { ProjectConfig } from '@mirai/shared'
 import { STORIES, type Story, type StoryLine } from './story-data'
 
@@ -61,6 +65,8 @@ if (!animeArg || !(animeArg in STORIES)) {
   process.exit(1)
 }
 const story: Story = STORIES[animeArg]!
+/** O episódio adulto só usa os espaços que permitem NSFW (e o elenco é adulto). */
+const MATURE = animeArg === 'hentai'
 const DOWNLOADS = downloadsArg!
 const FFMPEG = '/home/llinux/mirai-studio/apps/desktop/resources/ffmpeg/ffmpeg'
 const log = (...parts: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...parts)
@@ -199,7 +205,9 @@ const root = GEN_ROOT
   // ------------------------------------------------------------------ 2. roteiro
 
   const shotsOverride = args.indexOf('--shots') >= 0 ? Number(args[args.indexOf('--shots') + 1]) : 0
-  const TARGET_SHOTS = shotsOverride > 0 ? shotsOverride : Math.floor((story.targetMinutes * 60) / 8)
+  // A duração média de um shot agora acompanha a fala (~6,4 s) — o alvo de
+  // minutos é calculado por essa média, não por 8 s fixos.
+  const TARGET_SHOTS = shotsOverride > 0 ? shotsOverride : Math.ceil((story.targetMinutes * 60) / 6.4)
 
   /** Compõe as cenas: as-chave primeiro, beats intercalados até o alvo. */
   function composeScenes(): Array<{ loc: string; time: Story['scenes'][number]['time']; lines: StoryLine[] }> {
@@ -246,9 +254,13 @@ const root = GEN_ROOT
         const line = sc.lines[Math.min(j, sc.lines.length - 1)]!
         storyboard.createShot(scene.id, {
           title: `S${String(i + 1).padStart(2, '0')}·${j + 1} — ${sc.loc}`,
-          shotType: (j === 0 ? 'WIDE' : j === 3 ? 'CLOSE_UP' : j === 2 ? 'OVER_THE_SHOULDER' : 'MEDIUM') as never,
+          // A variety de planos é o que impede a sensação de "loop": o
+          // mesmo local muda de enquadramento a cada corte.
+          shotType: (['WIDE', 'MEDIUM', 'OVER_THE_SHOULDER', 'CLOSE_UP', 'TWO_SHOT', 'EXTREME_CLOSE_UP'][
+            (i + j) % 6
+          ]) as never,
           cameraMovement: line.move,
-          durationSeconds: 8,
+          durationSeconds: 6.4,
           dialogue: line.who ? story.characters.find((c) => c.id === line.who)!.name + '\n' + line.text : line.text,
         } as never)
       }
@@ -265,6 +277,40 @@ const root = GEN_ROOT
   SAVE()
 
   // ------------------------------------------------------------------ helpers
+
+  /**
+   * O SEED FIXO por nome: a mesma folha de personagem (e o mesmo fundo de
+   * cena) em TODA execução. MEDIDO: no endpoint gratuito o mesmo seed
+   * devolve sempre a mesma imagem e seeds aleatórios devolvem personagens
+   * diferentes a cada shot — era a origem da inconsistência do episódio
+   * anterior (136 rostos). O seed estável é o que dá o MESMO rosto no
+   * episódio inteiro.
+   */
+  const stableSeed = (text: string): number => {
+    let hash = 0x811c9dc5
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i)
+      hash = Math.imul(hash, 0x01000193) >>> 0
+    }
+    return (hash % 900_000_000) + 1000
+  }
+
+  /** A largura/altura reais de uma imagem (ffprobe, sem dependência extra). */
+  const probeSize = (file: string): { width: number; height: number } => {
+    const r = spawnSync(ffprobeBin(), [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file,
+    ])
+    const [w, h] = String(r.stdout ?? '')
+      .trim()
+      .split(',')
+      .map((v) => Number(v.trim()))
+    return { width: w || 0, height: h || 0 }
+  }
+
+  // NÃO existe mais remoção de marca d'água neste pipeline: as imagens vêm
+  // dos espaços de anime (Gradio/ZeroGPU), que devolvem PNG limpo. A etapa
+  // antiga preenchia o canto da arte e estragava o quadro — medido.
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -307,40 +353,6 @@ const root = GEN_ROOT
   mkdirSync(layersDir, { recursive: true })
   const { spawnSync: spawnFF } = await import('node:child_process')
 
-  /** Gera uma camada diretamente no Pollinations (prompt NOSSO). */
-  const genLayer = async (prompt: string, file: string): Promise<boolean> => {
-    if (existsSync(file) && statSync(file).size > 3000) return true
-    for (let attempt = 1; attempt <= 6; attempt++) {
-      try {
-      // MEDIDO AO VIVO: o modelo 'flux' (padrão) ignora assinatura de estilo e
-      // devolve semi-real ~70% das vezes. 'z-image-turbo' devolve 2D cel-shaded
-      // consistently, e o magenta do chroma sai limpo. O modelo É a alavanca.
-      // nologo=true é a chave DO VENDOR para não estampar a saída (a marca
-      // d'água que o usuário viu em todo quadro vinha da URL sem este parâmetro).
-      const url = new URL('https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt))
-      url.searchParams.set('model', 'z-image-turbo')
-      url.searchParams.set('width', '1344')
-      url.searchParams.set('height', '768')
-      url.searchParams.set('seed', String(Math.floor(Math.random() * 1e9)))
-      url.searchParams.set('enhance', 'false')
-      url.searchParams.set('nologo', 'true')
-      const res = await fetch(url.toString())
-        if (res.ok) {
-          const bytes = Buffer.from(await res.arrayBuffer())
-          if (bytes.length > 1000) {
-            writeFileSync(file, bytes)
-            return true
-          }
-        }
-        log(`  camada: HTTP ${res.status} — aguardando a janela (${attempt})`)
-      } catch (err) {
-        log(`  camada: ${(err as Error).message} (${attempt})`)
-      }
-      await sleep(46_000)
-    }
-    return false
-  }
-
   /**
    * Descritor ENXUTO (medido ao vivo: a descrição longa — "garota de 16
    * anos, cabelo castanho claro com franja chançada, olhos âmbar
@@ -348,6 +360,65 @@ const root = GEN_ROOT
    * Só o essencial visual: cabelo, olhos, roupa. A assinatura 2D vem
    * primeiro no prompt, então o enxuto é o que mantém o resultado anime.
    */
+  /**
+   * O descritor visual EM INGLÊS e ENXUTO.
+   * MEDIDO no A/B: o descritor longo em PT pesava no prompt e o modelo
+   * devolvia semi-realista (ou uma parede). A forma curta em EN — cabelo,
+   * olhos, roupa — devolve a folha de personagem certa. É determinístico
+   * (sem depender de um chat traduzir): o dicionário cobre o vocabulário
+   * visual do elenco.
+   */
+  const visualDescriptorEn = (appearance: string): string => {
+    const t = appearance.toLowerCase()
+    const out: string[] = []
+    // O modelo lê tags de elenco: sem isto ele escolhe o gênero sozinho.
+    const isMale = /rapaz|homem|garoto/.test(t)
+    out.push(isMale ? '1boy' : '1girl')
+    if (MATURE) out.push(isMale ? 'adult man' : 'adult woman')
+    const hair =
+      /cabelo preto/.test(t) ? 'black hair'
+        : /castanho claro/.test(t) ? 'light brown hair'
+          : /cabelo castanho/.test(t) ? 'brown hair'
+            : /louro escuro/.test(t) ? 'dark blond hair'
+              : /cabelo louro|cabelo loiro/.test(t) ? 'blond hair'
+                : /ruivo/.test(t) ? 'red hair'
+                  : ''
+    const hairLength = /até a cintura/.test(t)
+      ? 'waist-length'
+      : /cabelo curto/.test(t)
+        ? 'short'
+        : /longo|longo e/.test(t)
+          ? 'long'
+          : ''
+    if (hair) out.push(hairLength ? `${hairLength} ${hair}` : hair)
+    if (/franja|blunt bangs/.test(t)) out.push('blunt bangs')
+    if (/marias-chiquinhas/.test(t)) out.push('twin tails')
+    const eyes =
+      /olhos âmbar|âmbar/.test(t) ? 'amber eyes'
+        : /olhos verdes/.test(t) ? 'green eyes'
+          : /olhos violeta|violeta/.test(t) ? 'violet eyes'
+            : /olhos cinzentos|cinzentos/.test(t) ? 'gray eyes'
+              : /olhos azuis/.test(t) ? 'blue eyes'
+                : /olhos escuros|amendoados/.test(t) ? 'dark eyes'
+                  : ''
+    if (eyes) out.push(eyes)
+    const outfit =
+      /uniforme escolar/.test(t) ? 'school uniform'
+        : /uniforme/.test(t) ? 'school uniform'
+          : /blusa branca/.test(t) ? 'white blouse'
+            : /pulôver|pulover/.test(t) ? 'loose sweater'
+              : /camisa/.test(t) ? 'button shirt'
+                : ''
+    if (outfit) out.push(outfit)
+    if (/saia/.test(t) && !/lápis/.test(t)) out.push('pleated skirt')
+    if (/saia lápis/.test(t)) out.push('pencil skirt')
+    if (/óculos/.test(t)) out.push('glasses')
+    if (/esguio|magro/.test(t)) out.push('slim build')
+    if (/atlético/.test(t)) out.push('athletic build')
+    if (out.length === 0) out.push('anime character')
+    return out.slice(0, 7).join(', ')
+  }
+
   const shortDescriptor = (appearance: string): string => {
     const parts = appearance.split(',').map((p) => p.trim()).filter(Boolean)
     const keep = parts.filter((p) => /cabelo|olho|uniforme|kimono|blusa|saia|óculos|corpo|pele/i.test(p))
@@ -358,99 +429,268 @@ const root = GEN_ROOT
   /** A expressão do personagem pelo texto da fala. */
   const expressionFor = (dialogue: string): string => {
     const t = dialogue.toLowerCase()
-    if (/!/.test(dialogue) && /provoc|rir|zoar|deixa eu ver/i.test(t)) return 'sorrindo provocando, bochechas coradas'
-    if (/não|neg|para|chega/i.test(t)) return 'sorrindo sem graça, mão na cabeça'
-    if (/autorizo|beija|deita|contorno/i.test(t)) return 'olhar intenso e úmido, lábios entreabertos, respiração pes'
-    if (/senpai|você|nm/i.test(t)) return 'expressão terna, olhos brilhando'
-    return 'expressão calma, olhar suave'
+    if (!MATURE) {
+      // Comédia escolar: expressão de ANIME, nunca sensual.
+      if (/provoc|rir|zoar|deixa eu ver/i.test(t)) return 'smug teasing smile, half closed eyes, blushing'
+      if (/não|neg|para|chega/i.test(t)) return 'embarrassed awkward smile, hand behind head, blushing'
+      if (/senpai|você/i.test(t)) return 'gentle warm smile, soft eyes'
+      return 'calm expression, soft eyes'
+    }
+    if (/autorizo|beija|deita|contorno|vem/i.test(t)) return 'heavy lidded eyes, parted lips, blushing, sensual'
+    if (/provoc|rir|zoar/i.test(t)) return 'smug teasing smile, blushing'
+    return 'calm expression, soft eyes'
+  }
+  /**
+   * O PLANO do personagem por tipo de shot — é o que dá a variety de planos
+   * que o anime de verdade tem (corpo inteiro → cintura → busto → rosto),
+   * sem gerar uma imagem nova por shot.
+   */
+  /**
+   * A escala do personagem por ENQUADRAMENTO. A arte já nasce no plano do
+   * shot (corpo inteiro / cintura / busto / rosto), então o compositor só
+   * ajusta o quanto ela ocupa do quadro — sem o zoom agressivo que
+   * desfocava o close-up quando havia uma folha única.
+   */
+  const FRAMING_SCALE: Record<string, number> = { full: 0.58, cowboy: 0.78, upper: 0.92, close: 1.05 }
+
+  /**
+   * A ARTE DO PERSONAGEM DESTE SHOT — uma imagem nova por plano.
+   *
+   * O seed é FIXO por personagem (MEDIDO: mesmo seed + cena diferente =
+   * mesmo rosto), e a pose/expressão vêm do prompt. É assim que o episódio
+   * tem variedade de verdade sem trocar o rosto do elenco.
+   */
+  const characterArtFor = async (
+    shot: ReturnType<StoryboardService['listShots']>[number],
+    speakerId: string | null,
+    index: number,
+  ): Promise<string | null> => {
+    if (!speakerId) return null
+    const c = creative.listCharacters().find((x) => x.id === speakerId)
+    if (!c) return null
+    const slug = c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    const raw = join(layersDir, `char-${String(index).padStart(3, '0')}-${slug}-raw.png`)
+    const cut = join(layersDir, `char-${String(index).padStart(3, '0')}-${slug}.png`)
+    if (existsSync(cut) && statSync(cut).size > 3000) return cut
+    const framing = SHOT_FRAMING[shot.shotType] ?? 'cowboy'
+    const expression = expressionFor(shot.dialogue ?? '')
+    for (let variant = 0; variant < 2; variant++) {
+      const ok = await genImage(
+        characterShotPrompt(visualDescriptorEn(c.appearance ?? ''), expression, framing, MATURE),
+        raw,
+        stableSeed(`char:${c.name}`) + variant * 7919,
+        framing === 'close' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 },
+      )
+      if (!ok) break
+      // O recorte por inundação tira o fundo branco e devolve alfa real.
+      const result = await cutoutBackground(raw, cut)
+      const figure =
+        result.ok &&
+        result.foregroundRatio >= 0.1 &&
+        result.foregroundRatio <= 0.82 &&
+        result.box.h >= 0.3 &&
+        result.box.w >= 0.12 &&
+        result.removedRatio >= 0.15
+      if (figure) {
+        log(`  arte ${index} ${c.name}: figura ${(result.foregroundRatio * 100).toFixed(0)}%`)
+        return cut
+      }
+      rmSyncSafe(cut)
+      rmSyncSafe(raw)
+      log(`  recorte rejeitado (${c.name}, shot ${index}) — nova tentativa`)
+    }
+    return null
   }
 
   /**
-   * O clipe em PARALLAX de um shot (3 camadas, velocidades diferentes).
-   * BUG MEU CORRIGIDO: a hora era derivada do TÍTULO da cena
-   * ("Cena 11 — Avenida Molhada" não contém "NIGHT"), então as cenas
-   * noturnas procuravam um fundo -DAY que não existe e o shot ficava sem
-   * clipe. Agora vem do campo timeOfDay REAL da cena.
+   * O clipe em PARALLAX de um shot: o fundo da cena (ângulo alternado) + a
+   * folha recortada do personagem, com a COR REAL de cada um — a câmera
+   * viaja e o personagem respira.
    */
-  const composeParallax = (
+  const composeShot = async (
     shot: ReturnType<StoryboardService['listShots']>[number],
-    sceneTitle: string,
-    timeOfDay: string,
-  ): string | null => {
-    const loc = sceneTitle.split('—').slice(1).join('—').trim() || sceneTitle
-    const bgFile = join(layersDir, `bg-${loc.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}-${timeOfDay}.jpg`)
-    const chFile = join(layersDir, `ch-${shot.id}.jpg`)
-    if (!existsSync(bgFile) || !existsSync(chFile)) return null
-    const out = join(summary.path, 'exports', `parallax-${shot.orderIndex + 1}-${shot.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.mp4`)
+    sceneId: string,
+    angle: 'wide' | 'medium' | 'detail',
+    speakerId: string | null,
+    durationSec: number,
+    index: number,
+  ): Promise<string | null> => {
+    const bgFile = sceneBackgrounds.get(`${sceneId}|${angle}`)
+    if (!bgFile) return null
+    const out = join(
+      summary.path,
+      'exports',
+      `parallax-${shot.orderIndex + 1}-${shot.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.mp4`,
+    )
     if (existsSync(out) && statSync(out).size > 5000) return out
+    const framing = SHOT_FRAMING[shot.shotType] ?? 'cowboy'
+    const characterPath = await characterArtFor(shot, speakerId, index)
+    const motion = suggestMotion(shot)
     const args = parallaxClipArgs(
       out,
       {
-        preset: suggestMotion(shot) === 'locked' ? 'pushIn' : suggestMotion(shot),
-        durationSec: shot.durationSeconds,
+        preset: motion === 'locked' ? 'pushIn' : motion,
+        durationSec,
         fps: 24,
         width: 1014,
         height: 580,
-        layers: { backgroundPath: bgFile, characterPath: chFile },
+        layers: {
+          backgroundPath: bgFile,
+          characterPath: characterPath ?? undefined,
+          characterHasAlpha: true,
+          characterScale: FRAMING_SCALE[framing] ?? 0.78,
+          characterOffsetY: framing === 'full' ? 0.14 : 0,
+        },
       },
-      'MASTER',
+      'DRAFT',
     )
-    const r = spawnFF('/home/llinux/mirai-studio/apps/desktop/resources/ffmpeg/ffmpeg', args)
-    return r.status === 0 && existsSync(out) ? out : null
+    const r = spawnFF(FFMPEG, args)
+    if (r.status === 0 && existsSync(out)) return out
+    // Se o clipe falhou com a camada do personagem, tenta o plano só com o
+    // cenário: um shot a menos de personagem é melhor que um buraco no
+    // episódio (e a falha fica registrada no log e no dossiê).
+    if (characterPath) {
+      log(`  clipe com personagem falhou (${index}) — plano do cenário`)
+      const fallback = parallaxClipArgs(
+        out,
+        {
+          preset: 'pushIn',
+          durationSec,
+          fps: 24,
+          width: 1014,
+          height: 580,
+          layers: { backgroundPath: bgFile },
+        },
+        'DRAFT',
+      )
+      const r2 = spawnFF(FFMPEG, fallback)
+      if (r2.status === 0 && existsSync(out)) return out
+    }
+    return null
   }
 
   // ------------------------------------------------------------------ 3. camadas
 
-  log('=== FASE 3: CAMADAS (motor próprio: fundo + personagem, Pollinations) ===')
+  log('=== FASE 3: FUNDOS DE CENA (3 ângulos de arte por cena) ===')
   let frameFailures = 0
-  // 3a. FUNDOS — um por (locação, hora): a cache faz 40 imagens servirem 170 shots
-  const bgJobs = new Map<string, string>()
-  for (const scene of creative.listScenes(episode.id)) {
-    const loc = scene.title.split('—').slice(1).join('—').trim() || scene.title
-    const time = scene.timeOfDay
-    const key = `${loc}|${time}`
-    const file = join(layersDir, `bg-${loc.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}-${time}.jpg`)
-    if (!bgJobs.has(key)) bgJobs.set(key, file)
-  }
-  let bgDone = 0
-  for (const [key, file] of bgJobs) {
-    const [loc, time] = key.split('|')
-    const ok = await genLayer(backgroundPrompt(loc!, time!, story.artDirection), file!)
-    if (ok) bgDone++
-    else frameFailures++
-    if (bgDone % 5 === 0) log(`fundos: ${bgDone}/${bgJobs.size}`)
-  }
-  log(`fundos prontos: ${bgDone}/${bgJobs.size}`)
 
-  // 3b. PERSONAGENS — um por shot com fala (o chroma sai no parallax)
-  let charDone = 0
-  for (let i = 0; i < allShots.length; i++) {
-    const entry = allShots[i]!
-    const shot = storyboard.getShotById(entry.id)
-    const dialogue = (shot.dialogue ?? '').trim()
-    if (!dialogue.includes('\n')) continue // estabelecedor/narração: só o fundo
-    const scene = creative.getSceneById(shot.sceneId)
-    const castInScene = creative.listCharacters().filter((c) => scene.characterIds.includes(c.id))
-    const speaker = dialogue.split('\n')[0]!.trim()
-    const who = castInScene.find((c) => c.name.toUpperCase() === speaker.toUpperCase()) ?? castInScene[0]
-    const text = dialogue.split('\n').slice(1).join(' ').trim()
-    const chFile = join(layersDir, `ch-${shot.id}.jpg`)
-    const ok = await genLayer(
-      characterPrompt(who?.name ?? speaker, shortDescriptor(who?.appearance ?? 'anime character'), expressionFor(text), story.artDirection),
-      chFile,
-    )
-    if (ok) {
-      charDone++
-      // o personagem chapado vira o "quadro" do shot na UI
-      if (!shot.frameAssetId) {
-        storyboard.registerGeneratedFrame(shot.id, readFileSync(chFile), 'image/jpeg')
+  /**
+   * Gera UMA imagem no endpoint gratuito.
+   *
+   * MEDIDO: o tier anônimo ignora o `model=` pedido e entrega SEMPRE o
+   * 'sana' (o único gratuitamente liberado) — é ele que devolve o 2D
+   * cel-shaded. O `seed` é explícito: fixo para as folhas (o mesmo rosto),
+   * derivado do nome para os fundos (a mesma cena, sempre igual).
+   */
+  /**
+   * Gera UMA imagem de anime num espaço Gradio (ZeroGPU), pelo POOL.
+   *
+   * MEDIDO ao vivo: o espaço devolve PNG de anime cel-shaded SEM marca
+   * d'água — por isso não existe mais "remoção de marca" neste pipeline
+   * (a remoção anterior preenchia o canto da arte e estragava o quadro).
+   *
+   * O token gratuito do HF (HF_TOKEN) aumenta a cota do ZeroGPU. Sem ele o
+   * pool roda na cota anônima e pode esgotar: nesse caso o gerador espera e
+   * tenta o próximo espaço, e falha alto com o motivo em vez de entregar um
+   * quadro pior de outro modelo.
+   */
+  const animePool = new AnimeSpacePool({
+    fetchFn: fetch as unknown as ConstructorParameters<typeof AnimeSpacePool>[0]['fetchFn'],
+    token: process.env.HF_TOKEN?.trim() || undefined,
+    timeoutMs: 300_000,
+    onLog: (line) => log(`  ${line}`),
+  })
+
+  const genImage = async (
+    prompt: string,
+    file: string,
+    seed: number,
+    size: { width: number; height: number } = { width: 1344, height: 768 },
+  ): Promise<boolean> => {
+    if (existsSync(file) && statSync(file).size > 3000) return true
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        const result = await animePool.generate({
+          prompt,
+          seed,
+          width: size.width,
+          height: size.height,
+          mature: MATURE,
+        })
+        if (result.bytes.length > 1000) {
+          writeFileSync(file, result.bytes)
+          return true
+        }
+      } catch (err) {
+        log(`  imagem (${attempt}/4): ${err instanceof Error ? err.message.slice(0, 220) : String(err)}`)
       }
-    } else frameFailures += 1
-    if (charDone % 10 === 0) log(`personagens: ${charDone}`)
+      // O espaço esgotado entra em cooldown no pool; a espera aqui dá tempo
+      // para a cota do próximo espaço abrir em vez de martelar o mesmo.
+      await sleep(20_000)
+    }
+    return false
   }
-  state.frames = charDone
+
+  // A arte do personagem é gerada POR SHOT (fase 5), não por folha única:
+  // cada plano tem pose, expressão e enquadramento próprios — é o fim do
+  // "loop de cenas" que uma folha repetida causava.
+
+  /**
+   * A locação em INGLÊS — o modelo de anime desenha o cenário pelas tags,
+   * então "Sala do Clube de Arte" precisa virar "art club room, easels…".
+   */
+  const locationEn = (loc: string): string => {
+    const t = loc.toLowerCase()
+    if (/clube de arte/.test(t)) return 'school art club room, easels, canvases, paint tubes, art supplies, large windows'
+    if (/corredor/.test(t)) return 'school hallway, lockers, windows, polished floor'
+    if (/apartamento/.test(t)) return 'small japanese apartment bedroom, bed, desk, bookshelves, warm lamp'
+    if (/avenida|rua/.test(t)) return 'wet city street, neon signs reflecting on wet asphalt'
+    if (/pátio|patio/.test(t)) return 'school courtyard, school building, trees'
+    if (/seminário|seminario|sala 2/.test(t)) return 'seminar classroom, desks, projector screen, blackboard'
+    if (/sala de aula/.test(t)) return 'classroom, desks, blackboard, windows'
+    return 'detailed anime interior, room'
+  }
+
+  // 3b. FUNDOS DE CENA — 3 ângulos por cena, arte nova para cada.
+  type Angle = 'wide' | 'medium' | 'detail'
+  const ANGLES: Angle[] = ['wide', 'medium', 'detail']
+  const sceneBackgrounds = new Map<string, string>()
+  const scenes = creative.listScenes(episode.id)
+  for (let i = 0; i < scenes.length; i++) {
+    const scene = scenes[i]!
+    const loc = scene.title.split('—').slice(1).join('—').trim() || scene.title
+    for (const angle of ANGLES) {
+      const file = join(layersDir, `bg-${String(i + 1).padStart(2, '0')}-${angle}.png`)
+      if (existsSync(file) && statSync(file).size > 3000) {
+        sceneBackgrounds.set(`${scene.id}|${angle}`, file)
+        continue
+      }
+      let accepted = false
+      for (let variant = 0; variant < 3 && !accepted; variant++) {
+        const ok = await genImage(
+          sceneBackgroundPrompt(locationEn(loc), scene.timeOfDay, angle, story.artDirection),
+          file,
+          stableSeed(`bg:${scene.title}:${angle}`) + variant * 7919,
+        )
+        if (!ok) break
+        // Portão de quadro vazio: uma imagem quase chapada não é cenário.
+        const deviation = await imageStdDev(file)
+        if (deviation < 12) {
+          log(`  fundo quase vazio (desvio ${deviation.toFixed(1)}) — outra semente`)
+          rmSyncSafe(file)
+          continue
+        }
+        sceneBackgrounds.set(`${scene.id}|${angle}`, file)
+        accepted = true
+      }
+      if (!accepted) frameFailures++
+    }
+    if ((i + 1) % 3 === 0) log(`fundos: ${sceneBackgrounds.size}/${scenes.length * ANGLES.length}`)
+  }
+  log(`fundos prontos: ${sceneBackgrounds.size}/${scenes.length * ANGLES.length}`)
+  state.frames = sceneBackgrounds.size
   SAVE()
-  log(`camadas prontas: ${bgDone} fundos · ${charDone} personagens (falhas: ${frameFailures})`)
+  log(`fundos prontos: ${sceneBackgrounds.size} (falhas: ${frameFailures})`)
 
   /** Um mp3 só é voz se DECODIFICAR: um corte de resposta do Edge (medido:
    *  1 em 140) tem 33 KB e não toca. Prova antes de usar. */
@@ -463,11 +703,34 @@ const root = GEN_ROOT
     }
   }
 
+  /** O volume médio de um arquivo (dB). O FFmpeg reporta -91 dB no silêncio. */
+  const meanVolumeDb = (file: string): number => {
+    try {
+      const r = spawnSync(FFMPEG, ['-i', file, '-af', 'volumedetect', '-f', 'null', '-'])
+      const m = /mean_volume: (-?[\d.]+) dB/.exec(String(r.stderr ?? ''))
+      return m ? Number(m[1]) : -100
+    } catch {
+      return -100
+    }
+  }
+
+  /**
+   * Um mp3 só é voz se DECODIFICAR **E** TER SOM.
+   * MEDIDO: um mp3 de 3 s com o áudio mudo passa na checagem de duração e
+   * entra na montagem — e o resultado é um episódio sem voz nenhuma (foi o
+   * "não estou ouvindo nada"). Agora o volume é medido antes de usar.
+   */
   const audioIsValid = (file: string): boolean => {
     try {
       const p = spawnSync(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file])
       const d = Number(p.stdout.toString().trim())
-      return Number.isFinite(d) && d > 0.1
+      if (!Number.isFinite(d) || d <= 0.1) return false
+      const mean = meanVolumeDb(file)
+      if (mean <= -45) {
+        log(`  voz mula (${mean} dB) — descartando`)
+        return false
+      }
+      return true
     } catch {
       return false
     }
@@ -514,31 +777,51 @@ const root = GEN_ROOT
 
   // ------------------------------------------------------------------ 5. clipes
 
-  log('=== FASE 5: CLIPES EM PARALLAX (motor próprio, 3 camadas) ===')
+  log('=== FASE 5: CLIPES EM PARALLAX (fundo + personagem recortado) ===')
   let composed = 0
+  const ANGLES_CYCLE: Array<'wide' | 'medium' | 'detail'> = ['wide', 'medium', 'detail']
+
+  /** A duração real de um arquivo de áudio (segundos). */
+  const durationOf = (file: string): number => {
+    const r = spawnSync(ffprobeBin(), [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file,
+    ])
+    const d = Number(String(r.stdout ?? '').trim())
+    return Number.isFinite(d) ? d : 0
+  }
+
+  /**
+   * A duração do shot acompanha a FALA (a pausa entre as linhas é a de um
+   * anime: a voz começa logo e a cena respira depois dela). Antes era 8 s
+   * fixos, o que deixava ~5 s de silêncio depois de cada frase — e silêncio
+   * demais é exatamente o que o usuário ouviu como "sem áudio".
+   */
+  const shotDuration = (shot: ReturnType<StoryboardService['listShots']>[number]): number => {
+    const dialogue = (shot.dialogue ?? '').trim()
+    if (!dialogue.includes('\n')) return 6.2
+    const voiceFile = shot.voiceAssetId ? storyboard.assetAbsolutePath(shot.voiceAssetId) : null
+    const voiceSec = voiceFile && existsSync(voiceFile) ? durationOf(voiceFile) : 0
+    if (voiceSec <= 0) return 6.2
+    return Math.min(8, Math.max(3.6, voiceSec + 1.6))
+  }
+
   for (let i = 0; i < allShots.length; i++) {
     const entry = allShots[i]!
     const shot = storyboard.getShotById(entry.id)
     const scene = creative.getSceneById(shot.sceneId)
-    const hasChar = (shot.dialogue ?? '').includes('\n')
-    if (!hasChar) {
-      // shot de estabelecimento/narração: movimento de câmera no quadro cheio
-      if (!shot.frameAssetId) continue
-      const clipName = `parallax-${shot.orderIndex + 1}-${shot.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.mp4`
-      const out = join(summary.path, 'exports', clipName)
-      if (existsSync(out) && statSync(out).size > 5000) continue
-      const args = cameraMoveArgs(
-        storyboard.assetAbsolutePath(shot.frameAssetId),
-        out,
-        { preset: suggestMotion(shot), durationSec: shot.durationSeconds, fps: 24, width: 1014, height: 580 },
-        'MASTER',
-        { id: 'frame-native', label: 'Frame', description: 'nativo', width: 1014, height: 580, fps: 24, videoKbps: 8000, audioKbps: 192 },
-      )
-      const r = spawnSync(FFMPEG, args)
-      if (r.status === 0) composed++
-      continue
+    const dialogue = (shot.dialogue ?? '').trim()
+    const hasChar = dialogue.includes('\n')
+    // o ângulo do fundo alterna dentro da cena: a arte muda a cada plano
+    const angle = ANGLES_CYCLE[(shot.orderIndex ?? i) % 3]
+    let speakerId: string | null = null
+    if (hasChar) {
+      const speakerName = dialogue.split('\n')[0]!.trim()
+      const sceneChars = creative.listCharacters().filter((c) => scene.characterIds.includes(c.id))
+      const who =
+        sceneChars.find((c) => c.name.toUpperCase() === speakerName.toUpperCase()) ?? sceneChars[0]
+      speakerId = who?.id ?? null
     }
-    const out = composeParallax(shot, scene.title, scene.timeOfDay)
+    const out = await composeShot(shot, scene.id, angle, speakerId, shotDuration(shot), i)
     if (out) {
       composed++
       if (composed % 20 === 0) log(`clipes: ${composed}/${allShots.length}`)
@@ -555,7 +838,7 @@ const root = GEN_ROOT
 
   log('=== FASE 6: MONTAGEM (concat + voz + legenda branca) ===')
 
-  interface Segment { clip: string; voice: string | null; text: string | null }
+  interface Segment { clip: string; voice: string | null; text: string | null; duration: number }
   const segments: Segment[] = []
   for (const scene of creative.listScenes(episode.id)) {
     for (const shot of storyboard.listShots(scene.id)) {
@@ -571,6 +854,7 @@ const root = GEN_ROOT
         clip,
         voice: shot.voiceAssetId ? storyboard.assetAbsolutePath(shot.voiceAssetId) : null,
         text: shot.dialogue ? shot.dialogue.split('\n').slice(1).join(' ').trim() : null,
+        duration: shotDuration(shot),
       })
     }
   }
@@ -626,7 +910,7 @@ const root = GEN_ROOT
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!
     const from = cursor
-    cursor += 8
+    cursor += seg.duration
     if (!seg.text || !seg.voice) continue
     const dur = Number(
       spawnSync(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', seg.voice])
@@ -653,7 +937,7 @@ const root = GEN_ROOT
       } else {
         const silence = join(root, `sil-${i}.m4a`)
         spawnSync(FFMPEG, [
-          '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=8',
+          '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo:d=${seg.duration.toFixed(3)}`,
           '-c:a', 'aac', '-b:a', '192k', silence,
         ])
         segFiles.push(`file '${silence}'`)
@@ -676,10 +960,24 @@ const root = GEN_ROOT
   // duram ~3 s e o silêncio 8 s, então a faixa somada fica MENOR que o vídeo
   // e o burn sai cortado (MEDIDO: 524 s em vez de 1088 s). O apad estica a
   // faixa com silêncio até a duraçăo exata do corte.
-  const targetSeconds = segments.length * 8
-  const audioPadded = join(root, 'audio-padded.m4a')
+  const targetSeconds = segments.reduce((sum, seg) => sum + seg.duration, 0)
+  // A voz normalizada: loudnorm para -16 LUFS (o alvo de streaming) e o
+  // apad estica até a duração EXATA do corte. Sem normalizar, as vozes do
+  // Edge saem baixas e o episódio "não tem áudio" no alto-falante.
+  const audioNormalized = join(root, 'audio-normalized.m4a')
   r = spawnSync(FFMPEG, [
     '-y', '-i', audioTrack,
+    '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
+    audioNormalized,
+  ])
+  if (r.status !== 0) {
+    console.error('normalização do áudio falhou:', r.stderr?.toString().slice(-300))
+    process.exit(1)
+  }
+  const audioPadded = join(root, 'audio-padded.m4a')
+  r = spawnSync(FFMPEG, [
+    '-y', '-i', audioNormalized,
     '-af', `apad`, '-t', targetSeconds.toFixed(3),
     '-c:a', 'aac', '-b:a', '192k',
     audioPadded,
@@ -717,7 +1015,7 @@ const root = GEN_ROOT
   const maxVol = /max_volume: (-?[\d.]+) dB/.exec(volOut)?.[1]
   const hasAudioStream = /Audio:/.test(String(probe.stdout)) || /Audio:/.test(volOut)
   log(`áudio: stream=${hasAudioStream} mean=${meanVol ?? '?'}dB max=${maxVol ?? '?'}dB`)
-  if (!hasAudioStream || meanVol === undefined || Number(meanVol) <= -91) {
+  if (!hasAudioStream || meanVol === undefined || Number(meanVol) <= -40) {
     console.error('FALHA: o MP4 final está SEM ÁUDIO audível (mean=' + meanVol + 'dB). Corrija antes de entregar.')
     process.exit(1)
   }

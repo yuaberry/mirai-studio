@@ -122,3 +122,17 @@ export {
   createTlsSocket,
 } from './edgeTts'
 export type { EdgeTtsOptions, EdgeTtsResult, EdgeVoice, WssSocket, WssFrame, WssSocketFactory } from './edgeTts'
+
+export {
+  AnimeSpacePool,
+  HuggingFaceSpaceProvider,
+  ANIMAGINE_SPACE,
+  MATURE_NEGATIVE_PROMPT,
+  DEFAULT_ANIME_SPACES,
+  animagineRunAdapter,
+  animagineGenieAdapter,
+  waiGenerateAdapter,
+  findImagePath,
+  pickAspect,
+} from './huggingFaceSpace'
+export type { AnimeImageOptions, AnimeImageRequest, AnimeImageResult, SpaceAdapter } from './huggingFaceSpace'

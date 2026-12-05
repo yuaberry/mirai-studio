@@ -27,6 +27,8 @@ import { t } from '../../lib/i18n'
 import { useAppStore, toast } from '../../store/appStore'
 import { NewProjectModal } from './NewProjectModal'
 import { PetalCanvas } from './PetalCanvas'
+import { HentaiSection } from './HentaiSection'
+import { isMatureGenre, isMatureRating } from '@mirai/shared'
 
 export function ProjectHub() {
   const { data: projects, isLoading, isError, error, refetch } = useProjects(true)
@@ -38,6 +40,11 @@ export function ProjectHub() {
 
   const active = (projects ?? []).filter((p) => p.status === 'ACTIVE')
   const archived = (projects ?? []).filter((p) => p.status === 'ARCHIVED')
+  const matureEnabled = settings?.content?.matureEnabled ?? false
+  // Uma produção +18 local já justifica a seção, mesmo sem Mature Mode.
+  const hasMatureLocal = active.some(
+    (p) => isMatureRating(p.contentRating) || (p.genres ?? []).some(isMatureGenre),
+  )
 
   return (
     <div className="min-h-full">
@@ -77,6 +84,19 @@ export function ProjectHub() {
                   ))}
                 </div>
               </section>
+            )}
+            {(matureEnabled || hasMatureLocal) && (
+              // A seção adulta: TODAS as produções 18+ (locais e publicadas
+              // no site), com os mesmos cards do Hub e sem screenshots.
+              //
+              // Ela NÃO exige licença Pro: listar as próprias produções +18
+              // não é um recurso de geração. O Mature Mode continua sendo
+              // exigido para CRIAR conteúdo adulto (gêneros, prompts, frames).
+              <HentaiSection
+                projects={active}
+                tr={tr}
+                renderProject={(project) => <ProjectCard key={project.id} project={project} tr={tr} />}
+              />
             )}
             {archived.length > 0 && (
               <section className="mt-10">
@@ -252,6 +272,13 @@ function ProjectCard({ project, tr, dimmed = false }: { project: ProjectSummary;
         >
           {tr(project.status === 'ACTIVE' ? '● Active' : 'Archived')}
         </span>
+        {isMatureRating(project.contentRating) && (
+          // A classificação fica visível em qualquer card: ninguém abre uma
+          // produção adulta sem saber.
+          <span className="absolute top-2.5 right-3 rounded-full bg-mirai-danger/25 px-2 py-0.5 text-[9px] font-bold tracking-wider text-mirai-danger uppercase">
+            18+
+          </span>
+        )}
       </div>
 
       <div className="flex flex-1 flex-col gap-2 p-4 pt-3">
@@ -263,6 +290,21 @@ function ProjectCard({ project, tr, dimmed = false }: { project: ProjectSummary;
             <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-mirai-faint">
               <Clock className="h-3 w-3" /> {formatWhen(project.lastOpenedAt ?? project.updatedAt)}
             </p>
+            {(project.genres ?? []).length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {(project.genres ?? []).slice(0, 3).map((genre) => (
+                  <span
+                    key={genre}
+                    className="rounded-full border border-mirai-line bg-mirai-bg px-1.5 py-0.5 text-[9px] text-mirai-dim"
+                  >
+                    {genre}
+                  </span>
+                ))}
+                {(project.genres ?? []).length > 3 && (
+                  <span className="px-1 text-[9px] text-mirai-faint">+{(project.genres ?? []).length - 3}</span>
+                )}
+              </div>
+            )}
           </div>
         <div
           className="relative -mt-1"

@@ -283,6 +283,8 @@ export {
 export type { SubtitleCue } from './entities/subtitle'
 export { ANIME_GENRES, HOT_GENRES } from './entities/genres'
 export type { AnimeGenre } from './entities/genres'
+export { INSPIRATION_PRESETS, filterInspirations, inspirationDirections } from './entities/inspirations'
+export type { InspirationPreset } from './entities/inspirations'
 export type { CredentialKey } from './entities/settings'
 
 export {

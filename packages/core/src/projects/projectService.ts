@@ -362,8 +362,28 @@ export class ProjectService {
       )
       .all() as RegistryRow[]
     return rows
-      .map(rowToSummary)
+      .map((row) => this.enrichSummary(rowToSummary(row)))
       .filter((summary) => includeArchived || summary.status === 'ACTIVE')
+  }
+
+  /**
+   * As tags do projeto vivem no MANIFESTO (o registro SQLite não tem a
+   * coluna). O Hub precisa delas para separar a seção adulta — ler um JSON
+   * por projeto na listagem é barato e evita uma migração de banco.
+   */
+  private enrichSummary(summary: ProjectSummary): ProjectSummary {
+    try {
+      const manifest = readManifest(summary.path)
+      return {
+        ...summary,
+        genres: manifest.config.genres ?? [],
+        contentRating: manifest.config.contentRating,
+      }
+    } catch {
+      // Um projeto com o manifesto ilegível continua listável: só não tem
+      // tags para a seção adulta.
+      return { ...summary, genres: [] }
+    }
   }
 
   summaryById(id: EntityId): ProjectSummary {
@@ -371,7 +391,7 @@ export class ProjectService {
       .prepare('SELECT * FROM project_registry WHERE id = ?')
       .get(id) as RegistryRow | undefined
     if (!row) throw new MiraiError('NOT_FOUND', `Project ${id} is not registered.`)
-    return rowToSummary(row)
+    return this.enrichSummary(rowToSummary(row))
   }
 
   current(): OpenProjectContext | null {
