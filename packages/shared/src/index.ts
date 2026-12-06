@@ -290,6 +290,25 @@ export {
   qualityPresetById,
 } from './entities/animeBase'
 export type { AnimeBasePreset, AnimeBaseCastMember, AnimeQualityPreset } from './entities/animeBase'
+export {
+  STUDIO_TIERS,
+  STUDIO_TIER_LABEL,
+  studioById,
+  studioTitleCount,
+  studioTvTitles,
+  referenceAnimes,
+  referenceDirection,
+  AnimeStudioSchema,
+} from './entities/studios'
+export type {
+  AnimeStudio,
+  StudioPost,
+  StudioSection,
+  StudioTitle,
+  StudioTier,
+  ReferenceAnime,
+} from './entities/studios'
+export { ANIME_STUDIOS } from './entities/studios.data'
 export { ANIME_GENRES, HOT_GENRES } from './entities/genres'
 export type { AnimeGenre } from './entities/genres'
 export { INSPIRATION_PRESETS, filterInspirations, inspirationDirections } from './entities/inspirations'

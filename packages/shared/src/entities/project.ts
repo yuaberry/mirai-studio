@@ -97,6 +97,16 @@ export const ProjectConfig = z.object({
    * as escolhas chegam ao prompt de imagem pelo `buildImagePrompt`.
    */
   inspirationRefs: z.array(z.string().max(60)).max(20).optional(),
+  /**
+   * O ESTÚDIO de referência escolhido na criação (id do catálogo de estúdios)
+   * e o ANIME dele que guia a arte do projeto. Campos novos e opcionais:
+   * projetos antigos abrem sem eles, e a escolha chega ao prompt de imagem
+   * pelo `buildImagePrompt` (a direção de referência).
+   */
+  referenceStudioId: z.string().max(80).optional(),
+  referenceAnimeTitle: z.string().max(160).optional(),
+  /** Ano do anime de referência (ajuda o modelo a acertar a era visual). */
+  referenceAnimeYear: z.string().max(8).optional(),
   /** World & era ("Taishō-era Kyoto with spirit telegraphy"). */
   setting: z.string().max(600).optional(),
   /** Where the story LANDS — the ending the author is building toward. */

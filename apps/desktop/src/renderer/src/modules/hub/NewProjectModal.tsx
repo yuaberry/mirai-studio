@@ -22,6 +22,10 @@ import {
   animeBaseById,
   filterAnimeBases,
   qualityPresetById,
+  ANIME_STUDIOS,
+  studioById,
+  studioTvTitles,
+  studioTitleCount,
 } from '@mirai/shared'
 import { Modal } from '../../system/Modal'
 import { Button, FieldError, Input, Label, Select, Textarea } from '../../system/ui'
@@ -57,6 +61,10 @@ interface FormState {
   animeBaseCast: boolean
   /** A definição do episódio (rascunho / TV / Full HD / filme). */
   qualityPreset: string
+  /** O estúdio de referência (id do catálogo) e o anime dele. */
+  referenceStudioId: string
+  referenceAnimeTitle: string
+  referenceAnimeYear: string
   setting: string
   endingVision: string
   episodeLengthMinutes: string
@@ -110,6 +118,9 @@ const EMPTY_FORM: FormState = {
   animeBase: 'generic-tv',
   animeBaseCast: false,
   qualityPreset: 'tv-hd',
+    referenceStudioId: '',
+    referenceAnimeTitle: '',
+    referenceAnimeYear: '',
   setting: '',
   endingVision: '',
   episodeLengthMinutes: '',
@@ -260,6 +271,9 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
       animeBase: form.animeBase || undefined,
       animeBaseCast: form.animeBaseCast || undefined,
       qualityPreset: form.qualityPreset || undefined,
+      referenceStudioId: form.referenceStudioId || undefined,
+      referenceAnimeTitle: form.referenceAnimeTitle || undefined,
+      referenceAnimeYear: form.referenceAnimeYear || undefined,
       inspirationRefs: form.inspirationRefs.length > 0 ? form.inspirationRefs : undefined,
       setting: form.setting.trim() || undefined,
       endingVision: form.endingVision.trim() || undefined,
@@ -562,6 +576,82 @@ export function NewProjectModal({ open, onClose }: { open: boolean; onClose: () 
             ))}
           </Select>
           <p className="mt-1 text-[10px] text-mirai-faint">{animeBaseById(form.animeBase)?.summary}</p>
+
+          {/* ---- o ESTÚDIO e o ANIME de referência (catálogo de estúdios) ---- */}
+          <div className="mt-3 rounded-md border border-mirai-line bg-mirai-panel p-2">
+            <Label htmlFor="np-ref-studio">
+              {tr('Reference studio')}
+              <span className="ml-2 font-normal text-mirai-faint">
+                {tr('from the studio catalog — 122 studios, 6000+ titles')}
+              </span>
+            </Label>
+            <Select
+              id="np-ref-studio"
+              value={form.referenceStudioId}
+              onChange={(e) => {
+                const id = e.target.value
+                const studio = studioById(ANIME_STUDIOS, id)
+                setForm((f) => ({
+                  ...f,
+                  referenceStudioId: id,
+                  // Trocar de estúdio limpa o anime: o título pertence ao estúdio.
+                  referenceAnimeTitle: '',
+                  referenceAnimeYear: '',
+                  ...(studio?.name && !f.inspirations.includes(studio.name)
+                    ? { inspirations: [...f.inspirations, studio.name].slice(0, 3) }
+                    : {}),
+                }))
+              }}
+            >
+              <option value="">{tr('No studio reference')}</option>
+              {ANIME_STUDIOS.filter((s) => s.biography).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} — {studioTitleCount(s)} {tr('titles')}
+                </option>
+              ))}
+              {ANIME_STUDIOS.filter((s) => !s.biography).length > 0 && (
+                <option disabled>
+                  ── {ANIME_STUDIOS.filter((s) => !s.biography).length} {tr('more studios (filmography only)')} ──
+                </option>
+              )}
+            </Select>
+
+            {form.referenceStudioId && (
+              <>
+                <Label htmlFor="np-ref-anime" className="mt-2">
+                  {tr('Reference anime')}
+                  <span className="ml-2 font-normal text-mirai-faint">
+                    {tr('the title that guides the art')}
+                  </span>
+                </Label>
+                <Select
+                  id="np-ref-anime"
+                  value={form.referenceAnimeTitle}
+                  onChange={(e) => {
+                    const title = e.target.value
+                    const hit = studioTvTitles(studioById(ANIME_STUDIOS, form.referenceStudioId)!).find(
+                      (tt) => tt.title === title,
+                    )
+                    setForm((f) => ({ ...f, referenceAnimeTitle: title, referenceAnimeYear: hit?.year ?? '' }))
+                  }}
+                >
+                  <option value="">{tr('Pick a title…')}</option>
+                  {studioTvTitles(studioById(ANIME_STUDIOS, form.referenceStudioId)!).map((tt, i) => (
+                    <option key={`${tt.title}-${i}`} value={tt.title}>
+                      {tt.year ? `${tt.year} — ` : ''}
+                      {tt.title}
+                    </option>
+                  ))}
+                </Select>
+                <p className="mt-1 text-[10px] text-mirai-faint">
+                  {form.referenceAnimeTitle
+                    ? `${tr('The AI will match')} ${form.referenceAnimeTitle}${form.referenceAnimeYear ? ` (${form.referenceAnimeYear})` : ''} — ${tr('line quality, palette, shading and framing')}.`
+                    : tr('Pick a title from this studio to lock the visual reference.')}
+                </p>
+              </>
+            )}
+          </div>
+
           {(animeBaseById(form.animeBase)?.cast.length ?? 0) > 0 && (
             <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-md border border-mirai-line bg-mirai-panel p-2">
               <input

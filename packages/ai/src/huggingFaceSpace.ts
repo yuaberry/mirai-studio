@@ -270,6 +270,14 @@ export function clampToSlider(value: number, min: number, max: number, step: num
 }
 
 /**
+ * O TETO DE PASSOS do espaço (medido no /config: slider "Number of inference
+ * steps" com max=28). Pedir mais não dá erro de validação — a geração cai com
+ * `event: error / data: null`, que é indistinguível de "cota esgotada".
+ * Traduzir aqui evita essa confusão.
+ */
+export const ANIMAGINE_MAX_STEPS = 28
+
+/**
  * O dialeto do `votepurchase/animagine-xl-3.1` (infer): 8 campos, saída = uma
  * imagem. Foi o espaço que ENTREGOU quando os demais negavam GPU (medido ao
  * vivo em dez/2026): anime 2D cel-shaded, fundo branco, sem marca d'água.
@@ -292,8 +300,8 @@ export function animagineInferAdapter(id: string, baseUrl: string): SpaceAdapter
         false, // randomize seed = false: o seed fixo é o que segura o rosto
         clampToSlider(width, 256, 1216, 32),
         clampToSlider(height, 256, 1216, 32),
-        req.guidance ?? 7.0,
-        req.steps ?? 28,
+        Math.min(20, Math.max(0, req.guidance ?? 7.0)),
+        Math.min(ANIMAGINE_MAX_STEPS, Math.max(1, req.steps ?? 28)),
       ]
     },
   }

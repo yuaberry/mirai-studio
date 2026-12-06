@@ -322,7 +322,7 @@ export const ANIME_QUALITY_PRESETS: readonly AnimeQualityPreset[] = [
     height: 1080,
     fps: 24,
     crf: 17,
-    steps: 32,
+    steps: 28,
     guidance: 7,
   },
   {
@@ -333,7 +333,7 @@ export const ANIME_QUALITY_PRESETS: readonly AnimeQualityPreset[] = [
     height: 1080,
     fps: 24,
     crf: 15,
-    steps: 40,
+    steps: 28,
     guidance: 7.5,
   },
 ]

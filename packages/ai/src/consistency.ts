@@ -53,6 +53,14 @@ export interface ConsistencyData {
    * Sem isto, a escolha ficava só no manifesto e o quadro não mudava.
    */
   baseDirection?: string
+  /**
+   * O ESTÚDIO e o ANIME de referência escolhidos no catálogo de estúdios
+   * ("quero o visual de Frieren, da Madhouse"). É a referência mais forte que
+   * o autor pode dar — mais específica que uma inspiração solta.
+   */
+  referenceStudio?: string
+  referenceAnime?: string
+  referenceAnimeYear?: string
   /** Os gêneros declarados do projeto — o contrato de tom e de conteúdo. */
   genres?: string[]
 }
@@ -108,6 +116,17 @@ export function buildImagePrompt(data: ConsistencyData): string {
     sections.push(
       `ANIME BASE (the reference production the author picked at project creation — match this visual language):\n` +
         data.baseDirection.trim(),
+    )
+  }
+
+  // ---- 4b-1. o ESTÚDIO e o ANIME de referência do catálogo
+  if (data.referenceAnime && data.referenceAnime.trim().length > 0) {
+    const studio = data.referenceStudio?.trim()
+    const year = data.referenceAnimeYear?.trim()
+    sections.push(
+      `REFERENCE PRODUCTION (the anime the author picked from the studio catalog — match its visual language):\n` +
+        `- ${data.referenceAnime.trim()}${year ? ` (${year})` : ''}${studio ? ` — ${studio}` : ''}\n` +
+        `Reproduce that production's line quality, palette, shading style and framing.`,
     )
   }
 

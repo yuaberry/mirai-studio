@@ -174,3 +174,30 @@ describe('o anime base entra no prompt (não fica só no manifesto)', () => {
     expect(buildImagePrompt(DATA)).not.toContain('ANIME BASE')
   })
 })
+
+describe('a referência de estúdio/anime entra no prompt', () => {
+  it('o anime e o estúdio escolhidos aparecem no quadro', () => {
+    const prompt = buildImagePrompt({
+      ...DATA,
+      referenceStudio: 'Madhouse',
+      referenceAnime: 'Frieren',
+      referenceAnimeYear: '2023',
+    })
+    expect(prompt).toContain('REFERENCE PRODUCTION')
+    expect(prompt).toContain('Frieren')
+    expect(prompt).toContain('Madhouse')
+    expect(prompt).toContain('2023')
+  })
+
+  it('sem referência escolhida, o bloco não existe', () => {
+    expect(buildImagePrompt(DATA)).not.toContain('REFERENCE PRODUCTION')
+  })
+
+  it('só o anime (sem estúdio) ainda vale', () => {
+    const prompt = buildImagePrompt({ ...DATA, referenceAnime: 'Violet Evergarden' })
+    expect(prompt).toContain('Violet Evergarden')
+    // sem estúdio, a linha não carrega o "— <estúdio>"
+    const line = prompt.split('\n').find((l) => l.includes('Violet Evergarden')) ?? ''
+    expect(line).not.toContain('—')
+  })
+})

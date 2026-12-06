@@ -32,7 +32,7 @@ import {
 } from '@mirai/shared'
 import { assertExplicitCastAllowed, maturePipelineActive, VoicePolish } from '@mirai/core'
 import { planEpisodeFromRuntime } from '@mirai/shared'
-import { inspirationDirections, animeBaseDirection } from '@mirai/shared'
+import { ANIME_STUDIOS, inspirationDirections, animeBaseDirection, studioById } from '@mirai/shared'
 import type { DossierAiSections, DossierData } from '@mirai/core'
 import {
   ModelRegistry,
@@ -530,6 +530,14 @@ export class AiHost {
         imageB64,
         inspirationDirections: inspirationDirections(ctx.manifest.config.inspirationRefs ?? []),
         baseDirection: animeBaseDirection(ctx.manifest.config.animeBase) ?? undefined,
+        // O ESTÚDIO/ANIME de referência do catálogo: a referência mais forte
+        // que o autor pode dar, e ela tem de mudar o quadro (não ficar só no
+        // manifesto — foi exatamente a lacuna que existia antes).
+        referenceStudio: ctx.manifest.config.referenceStudioId
+          ? studioById(ANIME_STUDIOS, ctx.manifest.config.referenceStudioId)?.name
+          : undefined,
+        referenceAnime: ctx.manifest.config.referenceAnimeTitle ?? undefined,
+        referenceAnimeYear: ctx.manifest.config.referenceAnimeYear ?? undefined,
         genres: ctx.manifest.config.genres ?? [],
       }),
       'MOTION: animate with the camera movement above, subtle natural motion, stable character design across all frames, 24fps, no text overlays, no scene cuts, no watermark, no logo.',
@@ -2212,6 +2220,11 @@ export class AiHost {
       // fechada: antes só iam para o dossiê).
       inspirationDirections: inspirationDirections(ctx.manifest.config.inspirationRefs ?? []),
       baseDirection: animeBaseDirection(ctx.manifest.config.animeBase) ?? undefined,
+      referenceStudio: ctx.manifest.config.referenceStudioId
+        ? studioById(ANIME_STUDIOS, ctx.manifest.config.referenceStudioId)?.name
+        : undefined,
+      referenceAnime: ctx.manifest.config.referenceAnimeTitle ?? undefined,
+      referenceAnimeYear: ctx.manifest.config.referenceAnimeYear ?? undefined,
       genres: ctx.manifest.config.genres ?? [],
     })
     // Pro: the adults-only policy is enforced in code before any mature prompt.

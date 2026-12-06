@@ -23,7 +23,7 @@
  */
 import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, statSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import {
   ProjectService,
@@ -58,6 +58,39 @@ import { STORIES, type Story, type StoryLine } from './story-data'
 
 
 // ------------------------------------------------------------------ argumentos
+
+/**
+ * Lê o `.env` local (ignorado pelo git) para achar o HF_TOKEN.
+ * O gerador roda fora do app, então ele não herda o ambiente do Electron:
+ * sem isto o token teria de ser passado na linha de comando — e linha de
+ * comando vira histórico de shell.
+ *
+ * A busca é ASCENDENTE porque o `__dirname` do bundle aponta para a pasta do
+ * FONTE (`apps/desktop/scripts`) e o bundle roda de `apps/desktop/out/gen` —
+ * MEDIDO: uma caminhada fixa de 4 níveis caía em `/home/llinux/.env`.
+ */
+function readEnvFile(): Record<string, string> {
+  try {
+    let dir = __dirname
+    for (let depth = 0; depth < 8; depth++) {
+      const candidate = join(dir, '.env')
+      if (existsSync(candidate)) {
+        const out: Record<string, string> = {}
+        for (const line of readFileSync(candidate, 'utf8').split('\n')) {
+          const m = /^([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line.trim())
+          if (m && m[1] && m[2] !== undefined) out[m[1]] = m[2].replace(/^["']|["']$/g, '')
+        }
+        return out
+      }
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    return {}
+  } catch {
+    return {}
+  }
+}
 
 const args = process.argv.slice(2)
 const animeArg = args[args.indexOf('--anime') + 1]
@@ -668,7 +701,11 @@ const root = GEN_ROOT
    */
   const animePool = new AnimeSpacePool({
     fetchFn: fetch as unknown as ConstructorParameters<typeof AnimeSpacePool>[0]['fetchFn'],
-    token: process.env.HF_TOKEN?.trim() || undefined,
+    // O token gratuito do HF multiplica a cota do ZeroGPU (MEDIDO: ~5 imagens
+    // em 52 s com token contra ~2 por janela sem ele — a diferença entre um
+    // episódio em 30 min e um episódio em dias). Ele vive no `.env` local
+    // (ignorado pelo git, permissão 600) e NUNCA no repositório.
+    token: (process.env.HF_TOKEN ?? readEnvFile()['HF_TOKEN'])?.trim() || undefined,
     timeoutMs: 300_000,
     onLog: (line) => log(`  ${line}`),
   })
@@ -683,7 +720,20 @@ const root = GEN_ROOT
     size: { width: number; height: number } = { width: 1216, height: 832 },
   ): Promise<boolean> => {
     if (existsSync(file) && statSync(file).size > 3000) return true
-    for (let attempt = 1; attempt <= 4; attempt++) {
+    /**
+     * A COTA DO ZeroGPU MEDIDA COM TOKEN GRATUITO: ~34 imagens por janela
+     * (ou seja, ~35 min de GPU) e depois `event: error` em todos os espaços.
+     * Um episódio de 23 min precisa de ~400 quadros — são umas 12 janelas.
+     *
+     * Desistir depois de 4 tentativas (o que estava escrito) entregava um
+     * episódio com BUracos: as cenas sem fundo eram puladas e o corte saía
+     * incompleto. Agora o gerador ESPERA a janela: 5 min entre tentativas,
+     * até 6 h por quadro. Quando a cota volta, ele continua exatamente de
+     * onde parou (os quadros já gerados ficam no disco).
+     */
+    const WAIT_MS = 300_000
+    const MAX_ATTEMPTS = 72 // 72 × 5 min = 6 h de paciência por quadro
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const result = await animePool.generate({
           prompt,
@@ -699,11 +749,15 @@ const root = GEN_ROOT
           return true
         }
       } catch (err) {
-        log(`  imagem (${attempt}/4): ${err instanceof Error ? err.message.slice(0, 220) : String(err)}`)
+        const message = err instanceof Error ? err.message : String(err)
+        const quota = /event error|Nenhum espaço|AI_OFFLINE/.test(message)
+        if (!quota || attempt === MAX_ATTEMPTS) {
+          log(`  imagem (${attempt}/${MAX_ATTEMPTS}): ${message.slice(0, 220)}`)
+          if (!quota) return false
+        }
       }
-      // O espaço esgotado entra em cooldown no pool; a espera aqui dá tempo
-      // para a cota do próximo espaço abrir em vez de martelar o mesmo.
-      await sleep(20_000)
+      if (attempt % 6 === 0) log(`  cota do ZeroGPU esgotada — aguardando a janela (tentativa ${attempt}/${MAX_ATTEMPTS})`)
+      await sleep(WAIT_MS)
     }
     return false
   }
