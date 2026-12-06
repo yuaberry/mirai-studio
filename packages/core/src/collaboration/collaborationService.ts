@@ -46,6 +46,23 @@ export interface CollaborationOptions {
   fetchFn?: typeof fetch
 }
 
+/** Uma sessão de conta (local ou Google). */
+export interface AccountSession {
+  token: string
+  handle: string
+  google: boolean
+  email?: string
+  displayName?: string
+}
+
+/** O perfil de quem está logado, como o servidor devolve. */
+export interface AccountProfile {
+  handle: string
+  createdAt: string
+  sessions: number
+  projects: number
+}
+
 /** The configured server (settings are app-level, not per project). */
 interface ServerConfig {
   url: string
@@ -64,6 +81,88 @@ export class CollaborationService {
     const url = collab?.url?.trim() ?? ''
     if (!url) return null
     return { url: url.replace(/\/$/, ''), token: collab?.token ?? '' }
+  }
+
+  /**
+   * A CONTA logada (local ou Google). O app guarda o token da sessão em
+   * Settings — é ele que identifica o autor nas publicações.
+   */
+  async register(handle: string, password: string): Promise<AccountSession> {
+    const config = this.requireConfig()
+    const res = await this.fetchFn(`${config.url}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle, password }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { token?: string; handle?: string; error?: string }
+    if (!res.ok || !body.token) throw new MiraiError('AI_PROVIDER_ERROR', body.error ?? `O servidor recusou o cadastro (${res.status}).`)
+    return { token: body.token, handle: body.handle ?? handle, google: false }
+  }
+
+  async login(handle: string, password: string): Promise<AccountSession> {
+    const config = this.requireConfig()
+    const res = await this.fetchFn(`${config.url}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle, password }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { token?: string; handle?: string; error?: string }
+    if (!res.ok || !body.token) throw new MiraiError('AI_PROVIDER_ERROR', body.error ?? `O servidor recusou o login (${res.status}).`)
+    return { token: body.token, handle: body.handle ?? handle, google: false }
+  }
+
+  /**
+   * Entra com a CONTA GOOGLE. O ID token vem do Google Identity Services no
+   * renderer; o SERVIDOR verifica a assinatura (apps/server/src/googleAuth.ts)
+   * e devolve a sessão. Nada de login decorativo.
+   */
+  async loginWithGoogle(idToken: string, clientId: string): Promise<AccountSession> {
+    const config = this.requireConfig()
+    const res = await this.fetchFn(`${config.url}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, clientId }),
+    })
+    const body = (await res.json().catch(() => ({}))) as {
+      token?: string; handle?: string; error?: string
+      google?: { email?: string; name?: string; picture?: string }
+    }
+    if (!res.ok || !body.token) throw new MiraiError('AI_PROVIDER_ERROR', body.error ?? `O servidor recusou o login do Google (${res.status}).`)
+    return {
+      token: body.token,
+      handle: body.handle ?? '',
+      google: true,
+      email: body.google?.email,
+      displayName: body.google?.name,
+    }
+  }
+
+  /** Quem está logado e o que publicou (o token vem de Settings). */
+  async me(): Promise<AccountProfile | null> {
+    const config = this.config()
+    if (!config?.token) return null
+    const res = await this.fetchFn(`${config.url}/me`, { headers: this.authHeaders(config.token) })
+    if (!res.ok) return null
+    const body = (await res.json().catch(() => ({}))) as {
+      handle?: string; createdAt?: string; sessions?: number
+      projects?: Array<Record<string, unknown>>
+    }
+    return {
+      handle: body.handle ?? '',
+      createdAt: body.createdAt ?? '',
+      sessions: body.sessions ?? 0,
+      projects: (body.projects ?? []).length,
+    }
+  }
+
+  async logout(): Promise<void> {
+    const config = this.config()
+    if (!config?.token) return
+    await this.fetchFn(`${config.url}/logout`, { method: 'POST', headers: this.authHeaders(config.token) })
+  }
+
+  private authHeaders(token: string): Record<string, string> {
+    return { Authorization: `Bearer ${token}`, Accept: 'application/json' }
   }
 
   /** Status the Settings page shows before asking the user to configure. */
@@ -118,7 +217,19 @@ export class CollaborationService {
    * sit in memory. The author is the user's PUBLIC card — never the internal
    * profile record.
    */
-  async publish(projectPath: string, title: string, tagline?: string, tags?: string[]): Promise<PublishResult> {
+  /**
+   * Publica o projeto. `visibility: 'private'` (o padrão) mantém a produção
+   * fora da vitrine — só o autor a veja. `'public'` a coloca na lista que os
+   * usuários LOGADOS navegam (é o pedido do autor: projetos públicos visíveis
+   * a quem tem conta).
+   */
+  async publish(
+    projectPath: string,
+    title: string,
+    tagline?: string,
+    tags?: string[],
+    visibility: 'private' | 'public' = 'private',
+  ): Promise<PublishResult> {
     const config = this.requireConfig()
     if (!existsSync(projectPath)) throw new MiraiError('NOT_FOUND', 'This project folder does not exist.')
 
@@ -138,6 +249,7 @@ export class CollaborationService {
           title,
           tagline: tagline ?? '',
           tags: tags ?? [],
+          visibility,
           medium: 'ANIME',
           author,
           bundleB64: bytes.toString('base64'),

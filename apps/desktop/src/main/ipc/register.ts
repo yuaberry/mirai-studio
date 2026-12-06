@@ -1655,6 +1655,15 @@ export function registerIpcHandlers(c: Container): void {
   handleIpc('server:publish', (req) => c.collaboration.publish(c.projects.current()!.summary.path, req.title, req.tagline, req.tags))
   handleIpc('server:browse', () => c.collaboration.browse())
   handleIpc('server:import', (req) => c.collaboration.import(req.id))
+  // ---- conta (local ou Google) e projetos públicos -----------------------
+  handleIpc('account:register', (req) => c.collaboration.register(req.handle, req.password))
+  handleIpc('account:login', (req) => c.collaboration.login(req.handle, req.password))
+  handleIpc('account:google', (req) => c.collaboration.loginWithGoogle(req.idToken, req.clientId))
+  handleIpc('account:me', () => c.collaboration.me())
+  handleIpc('account:logout', () => c.collaboration.logout())
+  handleIpc('server:publishVisibility', (req) =>
+    c.collaboration.publish(c.projects.current()!.summary.path, req.title, req.tagline, req.tags, req.visibility),
+  )
 
   handleIpc('profile:get', () => c.profile.get())
   handleIpc('profile:update', (req) => c.profile.patch(req))

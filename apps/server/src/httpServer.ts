@@ -25,6 +25,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { PublishStore } from './publishStore'
+import { verifyGoogleIdToken, googleHandle } from './googleAuth'
 import { AccountStore } from './accountStore'
 import { SyncStore } from './syncStore'
 import type { SyncEvent } from '@mirai/shared'
@@ -39,6 +40,11 @@ export interface MiraiServerOptions {
   host?: string
   /** Public name of this registry, shown to browsing clients. */
   serverName?: string
+  /**
+   * O Client ID público do Google (login "Entrar com o Google"). Opcional:
+   * sem ele a rota devolve o motivo honesto em vez de fingir que funciona.
+   */
+  googleClientId?: string
 }
 
 /** Reads a bearer token from the Authorization header. */
@@ -165,6 +171,52 @@ export function createMiraiServer(opts: MiraiServerOptions) {
         try {
           const session = opts.accounts.login(body.handle ?? '', body.password ?? '')
           json(res, 200, { token: session.token, handle: session.handle })
+        } catch (err) {
+          json(res, 401, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      // ---- login com a CONTA GOOGLE (ID token, verificado de verdade) -----
+      if (req.method === 'POST' && path === '/auth/google') {
+        const raw = await readBody(req, 64 * 1024)
+        let body: { idToken?: string; clientId?: string }
+        try {
+          body = JSON.parse(raw.toString('utf8')) as { idToken?: string; clientId?: string }
+        } catch {
+          json(res, 400, { error: 'The body must be JSON.' })
+          return
+        }
+        if (!opts.accounts) {
+          json(res, 501, { error: 'This server has no account database.' })
+          return
+        }
+        const clientId = (body.clientId ?? opts.googleClientId ?? '').trim()
+        if (!clientId) {
+          json(res, 400, {
+            error: 'Nenhum Client ID do Google configurado — adicione em Settings → Conta.',
+          })
+          return
+        }
+        try {
+          const identity = await verifyGoogleIdToken(body.idToken ?? '', { clientId })
+          const handle = googleHandle(identity)
+          // A conta Google entra como uma conta normal: se o handle já existe
+          // (a pessoa tinha conta local), a sessão entra na mesma conta.
+          let registered = false
+          try {
+            opts.accounts.register(handle, `google:${identity.googleId}`)
+            registered = true
+          } catch {
+            // handle já existe — segue para o login
+          }
+          const session = opts.accounts.login(handle, `google:${identity.googleId}`)
+          json(res, 200, {
+            token: session.token,
+            handle: session.handle,
+            google: { email: identity.email, name: identity.name, picture: identity.picture },
+            registered,
+          })
         } catch (err) {
           json(res, 401, { error: err instanceof Error ? err.message : String(err) })
         }

@@ -15,6 +15,7 @@ import {
   BookOpen,
   Book,
   Building2,
+  UserRound,
   Clapperboard,
   Disc3,
   HardDriveDownload,
@@ -80,6 +81,7 @@ import { WorkflowsPage } from '../modules/workflows/WorkflowsPage'
 import { PluginsPage } from '../modules/plugins/PluginsPage'
 import { MarketplacePage } from '../modules/marketplace/MarketplacePage'
 import { StudiosPage } from '../modules/studios/StudiosPage'
+import { AccountPage } from '../modules/account/AccountPage'
 import { ProducerPage } from '../modules/producer/ProducerPage'
 import { StatusBar } from './StatusBar'
 import { CommandPalette } from './CommandPalette'
@@ -104,6 +106,7 @@ const APP_NAV: ReadonlyArray<NavEntry> = [
   { view: 'hub', label: 'Project Hub', icon: Home },
   { view: 'marketplace', label: 'AI Marketplace', icon: Store },
   { view: 'studios', label: 'Estúdios & Canais', icon: Building2 },
+  { view: 'account', label: 'Conta & Comunidade', icon: UserRound },
   { view: 'settings', label: 'Settings', icon: Settings },
   { view: 'diagnostics', label: 'Diagnostics', icon: Activity },
 ]
@@ -466,6 +469,7 @@ export function AppShell() {
           {view === 'backups' && <BackupsPage />}
           {view === 'marketplace' && <MarketplacePage />}
           {view === 'studios' && <StudiosPage />}
+          {view === 'account' && <AccountPage />}
           {view === 'settings' && <SettingsPage />}
           {view === 'diagnostics' && <DiagnosticsPage />}
         </main>
