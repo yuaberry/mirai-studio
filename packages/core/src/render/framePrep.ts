@@ -381,8 +381,15 @@ export async function cutoutBackground(
     // combinam com o fundo (ruído, bordas do degradê) espalhadas pelo
     // quadro. Sem isto, a caixa do personagem cobre 100% da imagem e o
     // portão geométrico rejeita uma folha boa (MEDIDO: figura 23% com caixa
-    // 100×100). Ficam só os componentes grandes — o personagem e as suas
-    // partes — e o ruído isolado vai embora.
+    // 100×100).
+    //
+    // A MEDIDA do problema (dez/2026): o limiar antigo (0,5% da imagem)
+    // mantinha qualquer moça de ruído. O personagem ficou com a caixa em
+    // 99,8%×100% — porque as LISTRAS BRANCAS do VAE (que cortam o
+    // personagem em lâminas) formam componentes grandes e ficavam.
+    // A regra nova: só o COMPONENTE PRINCIPAL (o maior) sobrevive, mais os
+    // que forem pelo menos 25% dele (um cabelo solto, uma mecha atrás do
+    // ombro — partes de verdade do desenho). O resto é ruído e vai embora.
     const label = new Int32Array(total).fill(-1)
     const sizes: number[] = []
     const stack = new Int32Array(total)
@@ -412,10 +419,10 @@ export async function cutoutBackground(
       }
       sizes.push(size)
     }
-    // Um componente precisa ter pelo menos 0,5% da imagem para ser
-    // "parte do personagem" — o resto é ruído de compressão.
-    const minComponent = Math.max(64, Math.round(total * 0.005))
-    const keep = sizes.map((size) => size >= minComponent)
+    const largest = sizes.reduce((max, size) => (size > max ? size : max), 0)
+    // Sem componente dominante, não há personagem — o quadro é ruído.
+    if (largest < total * 0.02) return EMPTY_CUTOUT
+    const keep = sizes.map((size) => size >= largest * 0.25)
     let removedByCleanup = 0
     for (let p = 0; p < total; p++) {
       const id = label[p] ?? -1

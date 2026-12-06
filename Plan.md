@@ -862,3 +862,101 @@ Assim que o token existir: `HF_TOKEN=hf_... MIRAI_GEN_ROOT=$HOME/mirai-gen ELECT
 **Bug real de Full HD corrigido:** o compositor gerava altura ímpar (1080×2×0.78 = 1684.8 → 1685) e o
 x264 abortava com `-22 Invalid argument`. Agora `canvasH` é par (`evenSize`) e o scale usa `w=-2`
 (o FFmpeg arredonda para par). Teste novo cobre 7 escalas em 1920×1080.
+
+---
+
+## SESSION 2026-12-05/06 — qualidade de estúdio: QC de quadro, recorte e composição
+
+**Pergunta do usuário:** "veja se a geração de vídeo ficou boa e, se não ficou, faça com que fique no
+nível de uma grande empresa japonesa de produção, baseado nos animes de referência".
+
+### O que estava QUEBRADO (medido, não suposto)
+
+O clipe de amostra montado em 1920×1080 reprovava em três pontos, todos localizados:
+
+1. **A arte chegava corrompida.** O VAE do SDXL estoura em fp16 e devolve NaN/clamp: o pixel vira
+   branco com RUÍDO cromático (ex.: `237,252,247` onde um PNG sadio tem `255,255,255`). O resultado
+   são FAIXAS VERTICAIS brancas atravessando o personagem, e olhos/cabelo saturados em neon.
+   Medido em `char-medium.png` (riscado) e `char-close.png`/`V3` (neon). O recorte por inundação
+   levava as riscas embora e o personagem chegava **retalhado** no vídeo — foi o que o usuário viu.
+
+2. **O recorte tinha "ilhas".** A limpeza por componentes ficava em componentes ≥ 0,5% da imagem, o
+   que mantinha qualquer moça de ruído: figura 43% com caixa 99,8%×100%.
+
+3. **A composição colava duas fotos.** O personagem era escalado para `height*2*scale` num canvas de
+   `width*2` e o `zoompan` reescalava o canvas INTEIRO para o quadro — a figura ficava SEMPRE em 100%
+   da altura (cabeça e pés cortados), não havia luz da cena, sombra nem grade: literalmente dois
+   retângulos sobrepostos.
+
+### O que foi feito
+
+**A. Portão de qualidade do quadro — `packages/core/src/render/frameQuality.ts` (NOVO)**
+`evaluateFrameFile`/`evaluateFramePixels` medem três assinaturas e reprovam o quadro ANTES de ele
+virar camada de vídeo:
+- **listras do VAE**: fração de pixels claros com vizinho saturado a 2 px (janela 5×5, soma de área).
+  Medido: **sadio 0,1–2,5% · corrompido 3,8–17,8%** → limite 4% no personagem.
+- **neon**: fração com saturação > 0,72 e valor > 0,85. Limite 2% no personagem, 25% no cenário.
+- **quadro sem desenho**: desvio da luminância < 8, ou > 99,5% de branco.
+- **Dois limites por tipo de quadro** (`character`/`background`): num cenário, o branco da janela ao
+  lado do azul saturado é ARTE (medido: fundos reais com 1,4–6,7% de neon passam) — o mesmo quadro
+  reprova como personagem e passa como cenário. Testes em `test/frameQuality.test.ts` (9).
+
+**B. Recorte — `packages/core/src/render/framePrep.ts`**
+A limpeza agora mantém o **componente principal** mais os que tenham ≥ 25% dele (um cabelo solto,
+uma mecha atrás do ombro são partes de verdade do desenho); o resto é ruído e sai. Sem componente
+dominante (≥ 2% da imagem) o recorte devolve `EMPTY_CUTOUT` em vez de uma caixa inventada.
+Medido antes/depois no fixture: caixa 0,25×0,63 (a silhueta real, mais alta que larga).
+
+**C. Composição de estúdio — `packages/core/src/render/parallaxCompositor.ts`**
+- **Enquadramento corrigido**: o personagem entra numa tela do **tamanho exato do quadro** e o `scale`
+  decide só a fração da altura (`0.62 corpo · 0.84 cintura · 0.98 busto · 1.15 rosto`).
+- **LIGHT WRAP no lugar certo**: a luz da cena (fundo desfocado) entra na **borda** da figura,
+  multiplicada pelo INVERSO do alfa. A primeira tentativa (`screen` por cima da figura inteira)
+  clareava o tronco num retângulo — medido e descartado. O alfa é **devololvido com `alphamerge`**
+  depois do `blend`, que o descarta (sem isso sobra um retângulo opaco).
+- **SOMBRA DE CONTATO**: a silhueta achatada (`charH*0.07`) e desfocada no chão, a `feetY` calculada
+  pelo plano — a figura para de flutuar.
+- **Perspectiva atmosférica** no fundo: `-2%` de brilho, `0.92` de saturação e um desfoque mínimo.
+- **Grade cromática por hora** (`NIGHT` fria/`DUSK` quente/`DAY` neutra) + **vinheta** no quadro final:
+  unifica a paleta de fundo e personagem, como um estúdio faz.
+- `characterScale`/`characterOffsetY` agora somem com `finish: false` (a carreira antiga continua válida).
+
+**D. Prompts medidos — `characterShotPrompt` (RECEITA, não gosto)**
+A/B no espaço vencedor com a MESMA seed:
+- prompt CURTO (qualidade na frente, `very aesthetic, absurdres`) → **4 de 4 limpos**;
+- prompt LONGO (`fully colored`, `vibrant colors`, `detailed anime illustration`) → **2 de 4 corrompidos**.
+- `portrait, face close-up` → **CORROMPIDO** (olhos gigantes e fluorescentes). O close-up agora é
+  `close-up, face focus, head and shoulders`.
+- Fundo ganhou **acento quente** (lâmpadas) — o de noite saía todo azul e chapado.
+
+**E. Gerador (`apps/desktop/scripts/generate-anime.ts`)**
+- **Escada de tentativas por shot**: (1) prompt base no bucket principal; (2) MESMA seed no bucket
+  vertical do SDXL (832×1216) — outro recorte de ruído, mesmo rosto; (3) MESMA seed com o prompt
+  reordenado; (4)/(5) as seeds seguintes — o rosto muda, então são o ÚLTIMO recurso.
+- **QC antes do recorte**: quadro reprovado é descartado e o degrau seguinte é tentado (log diz o motivo).
+- **`--quality` ligado de verdade**: resolução dos clipes, CRF final, passos e guidance vêm do preset
+  (antes a montagem saía em 1014×580).
+- **Teto do espaço**: `1344×768` era CLAMPADO no servidor (Width/Height max = 1216, step 32) e caía no
+  bucket onde o VAE estoura. `genImage` agora pede `1216×832`; `animagineInferAdapter` traduz o que o
+  espaço aceita (`clampToSlider`), como o `pickAspect` faz para os espaços por rádio.
+
+### Armadilhas do FFmpeg desta build (7.0.2-static) — MEDIDO
+- `colorbalance` só aceita `rs/rm/rh`, `gs/gm/gh`, `bs/bm/bh`. `hs`/`hm` derrubam o grafo com "Option not found".
+- Um stream só alimenta UM filtro: toda reutilização precisa de `split` com a conta EXATA de saídas
+  (saída desconectada = "Filter split has an unconnected output").
+- O `blend` descarta o alfa — reattach com `alphamerge` ou sobra um retângulo opaco.
+
+### Estado dos testes
+- `packages/core`: **270 testes verdes** (o `syncAgent` falha por `node:sqlite` no Node 20 do Electron —
+  **pré-existente no HEAD limpo**, confirmado com stash; não é desta sessão).
+- `packages/ai`: 151 testes verdes, typecheck limpo.
+
+### BLOQUEIO ATUAL — a entrega dos 2 animes continua dependente do token
+A cota ZeroGPU anônima aceita ~2 imagens por janela e depois responde `event: error` em TODOS os
+espaços (verificado de novo em 06/12 00:00). Nenhum endpoint pago/grátis sem token sobrou
+(Dezgo agora exige chave → 401; Civitai → 404; Pollinations entrega JPEG com marca, estilo semi-realista).
+`/tmp/opencode/quota-watch.mjs` vigia a cota a cada 3 min e, quando abrir, gera o kit de validação
+(prompt medido + QC + recorte) sozinho.
+
+**Assim que houver `HF_TOKEN`**: `HF_TOKEN=hf_... MIRAI_GEN_ROOT=$HOME/mirai-gen ... ` e rodar
+`out/gen/gen-both.cjs --anime nagatoro` / `hentai` com `--quality full-hd`.

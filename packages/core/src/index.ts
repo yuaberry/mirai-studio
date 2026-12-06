@@ -77,6 +77,13 @@ export {
   rgbToHex,
 } from './render/framePrep'
 export type { Rgb, Box } from './render/framePrep'
+export {
+  evaluateFrameFile,
+  evaluateFramePixels,
+  describeQuality,
+  FRAME_LIMITS,
+} from './render/frameQuality'
+export type { FrameKind, FrameQualityMetrics, FrameQualityOptions, FrameQualityReport } from './render/frameQuality'
 export type { SyncAgentOptions } from './collaboration/syncAgent'
 export type { CameraMotionPreset, CameraMotionSpec } from './render/cameraMotion'
 export { ffmpegBin, ffprobeBin, ffmpegSource } from './render/ffmpegBin'

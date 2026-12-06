@@ -47,6 +47,8 @@ import {
   parallaxClipArgs,
   cutoutBackground,
   imageStdDev,
+  evaluateFrameFile,
+  describeQuality,
   type AppDirs,
 } from '@mirai/core'
 import { AiHost } from '../src/main/ai/aiHost'
@@ -458,7 +460,14 @@ const root = GEN_ROOT
    * ajusta o quanto ela ocupa do quadro — sem o zoom agressivo que
    * desfocava o close-up quando havia uma folha única.
    */
-  const FRAMING_SCALE: Record<string, number> = { full: 0.58, cowboy: 0.78, upper: 0.92, close: 1.05 }
+  /**
+   * A FRACÇÃO DA ALTURA DO QUADRO que o personagem ocupa — o "plano".
+   * MEDIDO: o cálculo antigo (`h = height * 2 * scale` com pad e zoompan na
+   * tela cheia) ficava SEMPRE em 100% da altura: o zoompan reescalava o
+   * canvas inteiro, então a cabeça e os pés ficavam CORTADOS em todos os
+   * planos. Agora o personagem entra numa tela do tamanho exato do quadro.
+   */
+  const FRAMING_SCALE: Record<string, number> = { full: 0.62, cowboy: 0.84, upper: 0.98, close: 1.15 }
 
   /**
    * A ARTE DO PERSONAGEM DESTE SHOT — uma imagem nova por plano.
@@ -466,6 +475,19 @@ const root = GEN_ROOT
    * O seed é FIXO por personagem (MEDIDO: mesmo seed + cena diferente =
    * mesmo rosto), e a pose/expressão vêm do prompt. É assim que o episódio
    * tem variedade de verdade sem trocar o rosto do elenco.
+   *
+   * O PORTÃO DE QUALIDADE (medido em dez/2026): o espaço entrega às vezes um
+   * quadro CORROMPIDO pelo VAE — listras brancas atravessando o personagem ou
+   * olhos neon. Suchado no vídeo, isso é exatamente o "slide show quebrado"
+   * que o usuário viu. Então o quadro passa por `evaluateFrameFile` ANTES
+   * do recorte: reprovado, ele é descartado e refeito.
+   *
+   * A ESCADA DE TENTATIVAS preserva o rosto:
+   *   1) o prompt base com a seed do personagem;
+   *   2) e 3) a MESMA seed com o prompt reordenado (muda a composição, não o
+   *      rosto — o VAE estourou num ponto específico do latente);
+   *   4) a próxima seed da CALIBRAÇÃO do personagem (a primeira seed que
+   *      passou no QC para aquele rosto).
    */
   const characterArtFor = async (
     shot: ReturnType<StoryboardService['listShots']>[number],
@@ -481,14 +503,47 @@ const root = GEN_ROOT
     if (existsSync(cut) && statSync(cut).size > 3000) return cut
     const framing = SHOT_FRAMING[shot.shotType] ?? 'cowboy'
     const expression = expressionFor(shot.dialogue ?? '')
-    for (let variant = 0; variant < 2; variant++) {
-      const ok = await genImage(
-        characterShotPrompt(visualDescriptorEn(c.appearance ?? ''), expression, framing, MATURE),
-        raw,
-        stableSeed(`char:${c.name}`) + variant * 7919,
-        framing === 'close' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 },
-      )
+    const size = framing === 'close' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 }
+    const baseSeed = stableSeed(`char:${c.name}`)
+    const prompt = characterShotPrompt(visualDescriptorEn(c.appearance ?? ''), expression, framing, MATURE)
+    /**
+     * A ESCADA DE TENTATIVAS — cada degrau muda o LATENTE, não o personagem:
+     *   1) o prompt base no bucket principal;
+     *   2) a MESMA seed no bucket vertical do SDXL (832×1216): outro
+     *      recorte de ruído, mesmo rosto;
+     *   3) a MESMA seed com o prompt reordenado (expressão antes do plano):
+     *      outra ordem de-conditioning, mesmo rosto;
+     *   4) e 5) as seeds seguintes da calibração — o rosto muda, então são o
+     *      ÚLTIMO recurso (só entra quando o resto falhou).
+     */
+    const ladder: Array<{ prompt: string; seed: number; size: { width: number; height: number } }> = [
+      { prompt, seed: baseSeed, size },
+      { prompt, seed: baseSeed, size: framing === 'close' ? { width: 1024, height: 1024 } : { width: 832, height: 1216 } },
+      {
+        prompt: characterShotPrompt(
+          visualDescriptorEn(c.appearance ?? ''),
+          expression,
+          framing,
+          MATURE,
+        ).replace(`${expression}, `, '').replace('anime screencap', `anime screencap, ${expression}`),
+        seed: baseSeed,
+        size,
+      },
+      { prompt, seed: baseSeed + 7919, size },
+      { prompt, seed: baseSeed + 15838, size },
+    ]
+    for (let variant = 0; variant < ladder.length; variant++) {
+      const attempt = ladder[variant]!
+      const ok = await genImage(attempt.prompt, raw, attempt.seed, attempt.size)
       if (!ok) break
+      // O PORTÃO: quadro corrompido (listras do VAE / neon) não entra.
+      const quality = await evaluateFrameFile(raw, { kind: 'character' })
+      if (!quality.ok) {
+        rmSyncSafe(raw)
+        log(`  arte ${index} ${c.name}: REPROVADO no QC (${describeQuality(quality)}) — degrau ${variant + 1}`)
+        await sleep(3_000)
+        continue
+      }
       // O recorte por inundação tira o fundo branco e devolve alfa real.
       const result = await cutoutBackground(raw, cut)
       const figure =
@@ -499,7 +554,7 @@ const root = GEN_ROOT
         result.box.w >= 0.12 &&
         result.removedRatio >= 0.15
       if (figure) {
-        log(`  arte ${index} ${c.name}: figura ${(result.foregroundRatio * 100).toFixed(0)}%`)
+        log(`  arte ${index} ${c.name}: figura ${(result.foregroundRatio * 100).toFixed(0)}% · qc ok`)
         return cut
       }
       rmSyncSafe(cut)
@@ -521,6 +576,7 @@ const root = GEN_ROOT
     speakerId: string | null,
     durationSec: number,
     index: number,
+    timeOfDay: 'NIGHT' | 'DUSK' | 'DAY',
   ): Promise<string | null> => {
     const bgFile = sceneBackgrounds.get(`${sceneId}|${angle}`)
     if (!bgFile) return null
@@ -541,11 +597,17 @@ const root = GEN_ROOT
         fps: 24,
         width: QUALITY.width,
         height: QUALITY.height,
+        // O ACABAMENTO DE ESTÚDIO: a luz da cena emoldurando a figura, a
+        // sombra de contato e a grade cromática que unifica o quadro. Sem
+        // isso o personagem fica "colado" sobre o cenário (medido no quadro
+        // de amostra) — com isso é um plano de anime.
+        finish: true,
+        timeOfDay,
         layers: {
           backgroundPath: bgFile,
           characterPath: characterPath ?? undefined,
           characterHasAlpha: true,
-          characterScale: FRAMING_SCALE[framing] ?? 0.78,
+          characterScale: FRAMING_SCALE[framing] ?? 0.84,
           characterOffsetY: framing === 'full' ? 0.14 : 0,
         },
       },
@@ -566,6 +628,8 @@ const root = GEN_ROOT
           fps: 24,
           width: QUALITY.width,
           height: QUALITY.height,
+          finish: true,
+          timeOfDay,
           layers: { backgroundPath: bgFile },
         },
         'DRAFT',
@@ -613,7 +677,10 @@ const root = GEN_ROOT
     prompt: string,
     file: string,
     seed: number,
-    size: { width: number; height: number } = { width: 1344, height: 768 },
+    // O teto do espaço é 1216 px (medido no /config) — 1344 era CLAMPADO no
+    // servidor e devolvia um quadro com outro aspecto do que o pedido, no
+    // bucket onde o VAE estourou. 1216×832 é o 16:9 mais próximo do teto.
+    size: { width: number; height: number } = { width: 1216, height: 832 },
   ): Promise<boolean> => {
     if (existsSync(file) && statSync(file).size > 3000) return true
     for (let attempt = 1; attempt <= 4; attempt++) {
@@ -831,7 +898,8 @@ const root = GEN_ROOT
         sceneChars.find((c) => c.name.toUpperCase() === speakerName.toUpperCase()) ?? sceneChars[0]
       speakerId = who?.id ?? null
     }
-    const out = await composeShot(shot, scene.id, angle, speakerId, shotDuration(shot), i)
+    const tod = (scene.timeOfDay ?? 'DAY') as 'NIGHT' | 'DUSK' | 'DAY'
+    const out = await composeShot(shot, scene.id, angle, speakerId, shotDuration(shot), i, tod)
     if (out) {
       composed++
       if (composed % 20 === 0) log(`clipes: ${composed}/${allShots.length}`)

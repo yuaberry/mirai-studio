@@ -27,7 +27,14 @@ const dir = mkdtempSync(join(tmpdir(), 'mirai-frameprep-'))
 /** Uma imagem de teste: fundo chapado + um "logo" branco no canto. */
 async function makeFrame(
   file: string,
-  opts: { width?: number; height?: number; backdrop: { r: number; g: number; b: number }; logo?: boolean } = {
+  opts: {
+    width?: number
+    height?: number
+    backdrop: { r: number; g: number; b: number }
+    logo?: boolean
+    /** Uma figura vertical no centro — o que o recorte precisa achar. */
+    figure?: boolean
+  } = {
     backdrop: { r: 115, g: 126, b: 130 },
   },
 ): Promise<string> {
@@ -47,6 +54,24 @@ async function makeFrame(
       },
       left: box.x + 10,
       top: box.y + 5,
+    })
+  }
+  if (opts.figure) {
+    // Uma "pessoa": cabeça redonda + tronco, ocupando ~28% do quadro e
+    // mais alta que larga — a silhueta que o recorte devolve como caixa.
+    const figureW = Math.round(width * 0.22)
+    const figureH = Math.round(height * 0.55)
+    layers.push({
+      input: {
+        create: {
+          width: figureW,
+          height: figureH,
+          channels: 4,
+          background: { r: 205, g: 165, b: 145, alpha: 1 },
+        },
+      },
+      left: Math.round((width - figureW) / 2),
+      top: Math.round(height * 0.2),
     })
   }
   await sharp({
@@ -166,12 +191,24 @@ describe('framePrep — o recorte por inundação', () => {
     expect(result.box.h).toBeGreaterThan(result.box.w)
   })
 
-  it('a recorte devolve a proporção removida (o pipeline valida)', async () => {
+  /**
+   * A proporção removida e a CAIXA provam que o recorte achou a figura e
+   * não uma parede inteira. MEDIDO neste fixture (figura de 0.22×0.55):
+   * foreground 15,7% (a figura é 12,1% do quadro — a diferença é o halo de
+   * 1 px que o JPEG deixa na borda, e que a suavização do alfa consome) e
+   * caixa 0,25×0,63 — a silhueta real, mais alta que larga.
+   */
+  it('a recorte devolve a proporção removida e a caixa da figura (o pipeline valida)', async () => {
     const file = join(dir, 'cut2.jpg')
-    await makeFrame(file, { backdrop: { r: 115, g: 126, b: 130 }, logo: false })
+    await makeFrame(file, { backdrop: { r: 115, g: 126, b: 130 }, logo: false, figure: true })
     const result = await cutoutBackground(file, join(dir, 'cut2.png'))
     expect(result.ok).toBe(true)
-    expect(result.removedRatio).toBeGreaterThan(0.9)
+    expect(result.removedRatio).toBeGreaterThan(0.8)
+    expect(result.foregroundRatio).toBeLessThan(0.3)
+    // A caixa é a figura: estreita e alta, e não o quadro inteiro.
+    expect(result.box.w).toBeGreaterThan(0.1)
+    expect(result.box.w).toBeLessThan(0.45)
+    expect(result.box.h).toBeGreaterThan(result.box.w)
   })
 
   it('o portão de quadro vazio: parede tem desvio baixo, ilustração tem alto', async () => {

@@ -255,6 +255,21 @@ export function waiGenerateAdapter(id: string, baseUrl: string): SpaceAdapter {
 }
 
 /**
+ * Traduz um tamanho pedido para o que o ESPAÇO aceita.
+ *
+ * MEDIDO no /config do `votepurchase/animagine-xl-3.1`: Width e Height são
+ * sliders com min=256, max=1216, step=32. Mandar 1344 não dá erro — o
+ * servidor CLAMPA para 1216 e devolve um quadro com outro aspecto do que o
+ * pedido (e no bucket errado, que é justamente onde o VAE estourou).
+ * Aqui o pedido é traduzido antes de sair, com o mesmo piso/teto do espaço.
+ */
+export function clampToSlider(value: number, min: number, max: number, step: number): number {
+  const bounded = Math.min(max, Math.max(min, Math.round(value)))
+  const steps = Math.round((bounded - min) / step)
+  return min + steps * step
+}
+
+/**
  * O dialeto do `votepurchase/animagine-xl-3.1` (infer): 8 campos, saída = uma
  * imagem. Foi o espaço que ENTREGOU quando os demais negavam GPU (medido ao
  * vivo em dez/2026): anime 2D cel-shaded, fundo branco, sem marca d'água.
@@ -275,8 +290,8 @@ export function animagineInferAdapter(id: string, baseUrl: string): SpaceAdapter
         req.negativePrompt ?? ANIME_NEGATIVE_PROMPT,
         req.seed ?? 0,
         false, // randomize seed = false: o seed fixo é o que segura o rosto
-        width,
-        height,
+        clampToSlider(width, 256, 1216, 32),
+        clampToSlider(height, 256, 1216, 32),
         req.guidance ?? 7.0,
         req.steps ?? 28,
       ]

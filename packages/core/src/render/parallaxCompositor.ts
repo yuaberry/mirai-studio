@@ -49,22 +49,54 @@ export interface ParallaxLayerSpec {
    */
   characterHasAlpha?: boolean
   /**
-   * O enquadramento do personagem, em frações do quadro:
-   * 0.6 = corpo inteiro · 1.0 = cintura · 1.5 = busto · 2.2 = rosto.
-   * É o que dá a variety de planos que um anime de verdade tem.
+   * A FRACÇÃO DA ALTURA DO QUADRO que o personagem ocupa — é o "plano".
+   * MEDIDO: o cálculo antigo (`h = height * 2 * scale` com pad e zoompan na
+   * tela cheia) ficava SEMPRE em 100% da altura: o zoompan reescalava o
+   * canvas inteiro para o quadro, então a cabeça e os pés do personagem
+   * ficavam CORTADOS em todos os planos (visto no quadro de amostra).
+   * Agora o personagem é posto numa tela do tamanho exato do quadro e o
+   * `scale` só decide o quanto dele aparece:
+   *   0.62 = corpo inteiro · 0.84 = cintura · 0.98 = busto · 1.15 = rosto.
    */
   characterScale?: number
-  /** Deslocamento vertical do personagem (fração do quadro; -1 = alto). */
+  /** Deslocamento vertical do personagem (fração do quadro; + = baixo). */
   characterOffsetY?: number
+  /**
+   * A SOMBRA DE CONTATO — a silhueta do personagem projetada no chão.
+   * Sem ela a figura FLUTUA (visto no quadro de amostra). Só faz sentido
+   * quando a figura está de pé no plano; o padrão é ligar junto com o
+   * acabamento.
+   */
+  characterShadow?: boolean
 }
 
 export interface ParallaxSpec extends CameraMotionSpec {
   layers: ParallaxLayerSpec
   /** Depth factors per layer (1 = the camera's own speed). */
   depth?: { background: number; midground: number; character: number }
+  /**
+   * O ACABAMENTO DE ESTÚDIO: perspectiva atmosférica no fundo, luz da cena
+   * emoldurando o personagem (light wrap) e grade cromática + vinheta no
+   * quadro final. Sem isto a imagem é duas fotos coladas — com ela é um
+   * PLANO de anime.
+   */
+  finish?: boolean
+  /** A hora do plano decide a grade (noite fria, entardecer quente). */
+  timeOfDay?: 'NIGHT' | 'DUSK' | 'DAY'
 }
 
 const defaultDepth = { background: 0.45, midground: 0.75, character: 1.25 }
+
+/**
+ * A grade cromática de cada hora — sombra fria + luz quente, a assinatura do
+ * cel de estúdio. `colorbalance` só aceita rs/rm/rh, gs/gm/gh e bs/bm/bh
+ * (MEDIDO: `hs`/`hm` derrubam o grafo inteiro com "Option not found").
+ */
+const GRADE: Record<NonNullable<ParallaxSpec['timeOfDay']>, string> = {
+  NIGHT: 'eq=contrast=1.07:brightness=-0.04:saturation=1.06,colorbalance=bs=0.06:rm=-0.02',
+  DUSK: 'eq=contrast=1.04:brightness=0.01:saturation=1.10,colorbalance=rs=0.06:rm=0.04:gh=-0.03',
+  DAY: 'eq=contrast=1.02:saturation=1.02',
+}
 
 /**
  * O filter_complex do parallax. Cada camada é escalada (cabeça de movimento,
@@ -75,15 +107,31 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
   const { width, height } = evenSize(spec.width, spec.height)
   const frames = frameCount(spec)
   const depth = spec.depth ?? defaultDepth
+  const finish = spec.finish ?? true
   const parts: string[] = []
 
-  // ---- o fundo: escalado 2× e com o SEU movimento (lento)
+  // ---- o fundo: escalado 2× (cabeça de movimento para o zoompan)
   parts.push(
     `[0:v]scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase:flags=lanczos,` +
-      `zoompan=z='1+0.12*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[bg]`,
+      `zoompan=z='1+0.12*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[bgraw]`,
   )
+  // Perspectiva atmosférica: o que está longe é menos saturado e lisa, e a
+  // luz morre nas bordas. É o que separa o fundo do personagem em PROFUNDIDADE
+  // em vez de empilhar duas imagens.
+  parts.push(
+    `[bgraw]eq=saturation=${finish ? '0.92' : '1.0'}:brightness=-0.02${finish ? ',boxblur=luma_radius=1.5:luma_power=1' : ''}[bg]`,
+  )
+  // A piscina de LUZ (o fundo desfocado que emoldura o personagem) tem de
+  // sair do fundo AQUI, antes do meio e do overlay: um stream só alimenta UM
+  // filtro, e o meio já consome `[bg]` (MEDIDO: com a retirada depois do
+  // meio, o grafo nascia com "Invalid file index / unconnected output").
+  // A base do plano segue pelo resto da cadeia comme `current`.
+  const lightPool = finish && Boolean(spec.layers.characterPath) && !spec.layers.characterIsVideo
+  if (lightPool) {
+    parts.push(`[bg]split=2[bgBase][bgPool]`)
+  }
 
-  let current = 'bg'
+  let current = lightPool ? 'bgBase' : 'bg'
   let index = 1
 
   // ---- o meio (quando existir)
@@ -97,48 +145,96 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
     current = 'comp1'
   }
 
-  // ---- o personagem: chave contra a cor MEDIDA do fundo, então o SEU movimento
+  // ---- o personagem
   if (spec.layers.characterPath) {
     // Se a camada já vem recortada (alfa), não há chave a aplicar.
     const key = spec.layers.characterHasAlpha
       ? 'format=rgba'
       : `${chromaKeyFilter(spec.layers.keyColor ?? { r: 255, g: 0, b: 255 })},format=rgba`
-    // A altura da tela do personagem (o "plano"): 0.6 = corpo inteiro,
-    // 1.0 = cintura, 1.5 = busto, 2.2 = rosto.
-    const charScale = spec.layers.characterScale ?? 1
-    // O canvas do personagem TEM que ser par: em 1080p com escala 0.78 a
-    // conta dá 1684.8 → 1685 (ímpar) e o x264 aborta com "Invalid argument"
-    // (medido no teste de amostra). E o `w=-1` do scale também podia gerar
-    // largura ímpar — por isso `w=-2`, que o FFmpeg arredonda para par.
-    const canvasH = evenSize(2, height * 2 * charScale).height
+    // A altura do personagem no quadro (fração) e o deslocamento vertical.
+    const charScale = spec.layers.characterScale ?? 0.84
+    const charH = Math.max(2, Math.round((height * charScale) / 2) * 2)
     const offsetY = spec.layers.characterOffsetY ?? 0
-    // A respiração: o personagem sobe e desce alguns pixels — o movimento
-    // mínimo que tira a sensação de "quadro colado".
-    const sway = 6
+    const sway = 5 // a respiração: tira a sensação de "quadro colado"
     if (spec.layers.characterIsVideo) {
-      // O FUTURO: a camada animada entra aqui — mesma posição, mais frames.
       parts.push(
         `[${index}:v]${key},format=yuva420p,` +
-          `zoompan=z='1+0.22*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
+          `zoompan=z='1+0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
       )
     } else {
       parts.push(
-        `[${index}:v]${key},format=rgba,` +
-          // escala pela ALTURA do plano e centraliza numa tela transparente:
-          // o enquadramento (corpo inteiro → rosto) é o `characterScale`.
-          `scale=w=-2:h=${canvasH}:flags=lanczos,` +
-          `pad=${width * 2}:${canvasH}:(ow-iw)/2:(oh-ih)/2:color=#00000000,` +
-          `zoompan=z='1+0.22*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
+        `[${index}:v]${key},` +
+          // O personagem é posto numa tela do TAMANHO EXATO DO QUADRO (não
+          // 2x o quadro, que obrigava o zoompan a reescalar tudo para 100% da
+          // altura e cortar a cabeça). O scale decide o plano.
+          `scale=w=-2:h=${charH}:flags=lanczos,` +
+          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2+${offsetY}*${height}:color=#00000000,` +
+          `zoompan=z='1+0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
       )
     }
     index += 1
-    parts.push(
-      `[${current}][ch]overlay=x='(W-w)/2':y='(H-h)/2+${offsetY}*${height}+${sway}*sin(2*PI*t/3)':format=auto[comp2]`,
-    )
-    current = 'comp2'
+    const shadow = finish && spec.layers.characterShadow !== false && !spec.layers.characterIsVideo
+    if (finish && !spec.layers.characterIsVideo) {
+      // Os usos reais do personagem: a cópia que recebe a luz (chL), as duas
+      // cópias do ALFA (uma como máscara da luz, outra para devolver o alfa
+      // depois do blend, que o descarta — MEDIDO: sem devolver, sobra um
+      // RETÂNGULO opaco no lugar da figura) e, quando há sombra, a cópia que
+      // vira silhueta no chão (chS). Split com saída desconectada derruba o
+      // grafo, então a conta tem de ser exata.
+      const uses = 3 + (shadow ? 1 : 0)
+      const [chL, chAlphaA, chAlphaB, chS] = ['chL', 'chA', 'chB', 'chS']
+      parts.push(`[ch]split=${uses}[${chL}][${chAlphaA}][${chAlphaB}]${shadow ? `[${chS}]` : ''}`)
+      // LIGHT WRAP no lugar certo: a luz da cena na BORDA da figura, nunca
+      // no corpo. A tentativa anterior (`screen` do fundo desfocado por cima
+      // do personagem inteiro) clareava o tronco num retângulo — MEDIDO no
+      // quadro de amostra. Agora a luz é multiplicada pelo INVERSO do alfa:
+      // só onde a figura é transparente (a borda) recebe.
+      parts.push(
+        `[bgPool]boxblur=luma_radius=22:luma_power=2:chroma_radius=20:chroma_power=2[bgl]`,
+        `[${chAlphaA}]alphaextract,negate[inv]`,
+        `[bgl][inv]blend=all_mode=multiply[lw]`,
+        `[${chL}][lw]blend=all_mode=screen:all_opacity=0.45[bldRaw]`,
+        `[${chAlphaB}]alphaextract[alpha]`,
+        `[bldRaw][alpha]alphamerge[bld]`,
+      )
+      if (shadow) {
+        // A SOMBRA DE CONTATO: a silhueta achatada e desfocada no chão — o
+        // que ancora a figura no cenário em vez de deixá-la pairando.
+        const feetY = Math.max(
+          0,
+          Math.round((height + charH) / 2 + offsetY * height - Math.round(charH * 0.05)),
+        )
+        const shadowH = Math.max(6, Math.round(charH * 0.07))
+        const shadowW = Math.max(16, Math.round(width * 0.5))
+        parts.push(
+          `[${chS}]alphaextract,scale=${shadowW}:${shadowH}:flags=lanczos,` +
+            `boxblur=luma_radius=14:luma_power=2,` +
+            `pad=${width}:${height}:${Math.round((width - shadowW) / 2)}:${feetY}:color=#00000000[shp]`,
+          `color=c=black@0.5:s=${width}x${height},format=rgba[blk]`,
+          `[blk][shp]alphamerge[shl]`,
+          // A sombra entra na BASE do plano (o fundo já composto com o meio).
+          `[${current}][shl]overlay=0:0[bgs]`,
+        )
+      }
+      parts.push(
+        `[${shadow ? 'bgs' : current}][bld]overlay=x='(W-w)/2':y='(H-h)/2+${sway}*sin(2*PI*t/3)':format=auto[comp2]`,
+      )
+      current = 'comp2'
+    } else {
+      parts.push(
+        `[${current}][ch]overlay=x='(W-w)/2':y='(H-h)/2+${sway}*sin(2*PI*t/3)':format=auto[comp2]`,
+      )
+      current = 'comp2'
+    }
   }
 
-  parts.push(`[${current}]null[vout]`)
+  if (finish) {
+    // A grade final: unifica a paleta do quadro inteiro (fundo + personagem),
+    // do jeito que um estúdio faz — e a vinheta fecha o plano.
+    parts.push(`[${current}]${GRADE[spec.timeOfDay ?? 'DAY']},vignette=angle=PI/5${finish ? '' : ''}[vout]`)
+  } else {
+    parts.push(`[${current}]null[vout]`)
+  }
   return parts.join(';')
 }
 
@@ -244,8 +340,8 @@ export function characterSheetPrompt(name: string, appearance: string): string {
   void name
   return (
     `masterpiece, best quality, anime screencap, solo, ${appearance}, ` +
-    `full body, standing straight facing viewer, arms at sides, ` +
-    `simple background, white background, cel shading, clean lineart`
+    `full body, standing straight facing viewer, arms at sides, entire head and hair visible, margin around the character, ` +
+    `simple background, white background, fully colored, cel shading, vibrant colors, detailed anime illustration`
   )
 }
 
@@ -266,17 +362,42 @@ export const SHOT_FRAMING: Record<string, ShotFraming> = {
   CLOSE_UP: 'close',
 }
 
+/**
+ * As tags de ENQUADRAMENTO.
+ *
+ * MEDIDO (dez/2026, A/B no espaço vencedor com a MESMA seed):
+ *   · `cowboy shot`            → limpo (interleave 0,4% · 0,6%)
+ *   · `full body, standing`    → limpo (0,4%)
+ *   · `upper body, from waist up` → limpo (2,2%)
+ *   · `portrait, face close-up` → CORROMPIDO (olhos gigantes e fluorescentes)
+ * O close-up precisa de uma tag que o modelo entenda como "rosto grande" sem
+ * cair no "eye showcase" (olho em close-up, que sai com pupilas fluorescentes):
+ * `close-up, face focus, head and shoulders`.
+ */
 const FRAMING_TAG: Record<ShotFraming, string> = {
   full: 'full body, standing',
   cowboy: 'cowboy shot, from thighs up',
   upper: 'upper body, from waist up',
-  close: 'portrait, face close-up, looking at viewer',
+  close: 'close-up, face focus, head and shoulders',
 }
 
 /**
  * A ARTE DO PERSONAGEM NESTE SHOT — pose e expressão próprias, fundo branco
  * para o recorte por inundação (o compositor coloca a figura sobre o cenário
  * e faz o parallax de verdade).
+ *
+ * A RECEITA DESTA LINHA É MEDIDA, não é gosto:
+ *
+ *   MEDIDO — o prompt LONGO (`..., fully colored, cel shading, vibrant colors,
+ *   detailed anime illustration`) devolveu quadros CORROMPIDOS pelo VAE
+ *   (listras brancas) e rostos com olhos neon: 2 de 4 amostras reprovadas.
+ *   O prompt CURTO com as tags de qualidade na FRENTE (convenção Animagine)
+ *   deu 4 de 4 limpos — inclusive `very aesthetic, absurdres`, que valem a
+ *   pena: o resultado tem acabamento de cel shading de estúdio.
+ *
+ *   Ordem: qualidade → estilo → elenco → plano → expressão → fundo.
+ *   E NADA depois do fundo (o `simple background, white background` fecha a
+ *   lista — foi assim nas amostras limpas).
  */
 export function characterShotPrompt(
   descriptor: string,
@@ -285,10 +406,10 @@ export function characterShotPrompt(
   mature = false,
 ): string {
   return (
-    `masterpiece, best quality, anime screencap, solo, ${descriptor}, ` +
+    `masterpiece, best quality, very aesthetic, absurdres, anime screencap, cel shading, solo, ${descriptor}, ` +
     `${FRAMING_TAG[framing]}, ${expression}, ` +
     (mature ? 'adult, ' : '') +
-    `simple background, white background, cel shading, clean lineart`
+    `white background, simple background`
   )
 }
 
@@ -298,6 +419,11 @@ export function characterShotPrompt(
  * Um fundo por ângulo (não por locação-hora): o episódio anterior reusava 8
  * fundos para 136 shots e o resultado era um "loop de cenas". Aqui cada
  * cena tem a SUA arte e cada ângulo é uma imagem nova — a geração é real.
+ *
+ * MEDIDO: o fundo que saiu "chapado" foi o de noite, todo azul — a locação
+ * ficou sem cor de apoio. Por isso a receita pede um ACENTO QUENTE
+ * (lâmpadas, luz de janela) para o quadro ter a profundidade de cor que o
+ * cel shading de estúdio tem: sombra fria + luz quente.
  */
 export function sceneBackgroundPrompt(
   location: string,
@@ -307,10 +433,10 @@ export function sceneBackgroundPrompt(
 ): string {
   const mood =
     timeOfDay === 'NIGHT'
-      ? 'night, blue moonlight, warm light from the windows, deep shadows, cinematic lighting'
+      ? 'night, blue moonlight, warm yellow lamp light, deep shadows, cinematic lighting'
       : timeOfDay === 'DUSK'
         ? 'sunset, golden hour light through the windows, long shadows, warm colors'
-        : 'daytime, soft natural window light, airy'
+        : 'daytime, soft natural window light, warm accents, airy'
   const framing =
     angle === 'wide'
       ? 'wide establishing shot, whole environment visible'
@@ -319,6 +445,6 @@ export function sceneBackgroundPrompt(
         : 'close view of the background details, shallow depth of field'
   return (
     `masterpiece, best quality, anime background art, scenery, no humans, no people, ` +
-    `${location}, ${framing}, ${mood}, cel shading, detailed background`
+    `${location}, ${framing}, ${mood}, detailed painted scenery, atmospheric lighting, high quality anime background`
   )
 }
