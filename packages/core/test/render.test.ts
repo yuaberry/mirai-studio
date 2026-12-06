@@ -205,6 +205,23 @@ describe('sceneRenderBuilder (pure)', () => {
     expect(cinemaArgs).toContain('aq-mode=3')
   })
 
+  it('ACABAMENTO DE ESTÚDIO: a grade unifica o quadro e é opcional', () => {
+    const bundle = plainBundleFixture()
+    const graded = buildSceneRenderSpec(bundle, new Map(), new Map(), { preset, quality: 'MASTER', studioFinish: true })
+      .args.join(' ')
+    // A grade do colorista: contraste de cel, saturação controlada e um
+    // unsharp leve para o traço não perder definição no export.
+    expect(graded).toContain('eq=contrast=1.05:saturation=1.06')
+    expect(graded).toContain('unsharp=5:5:0.55')
+    // Ligado por padrão: quem não escolhe continua com o acabamento.
+    const dflt = buildSceneRenderSpec(bundle, new Map(), new Map(), { preset, quality: 'MASTER' }).args.join(' ')
+    expect(dflt).toContain('eq=contrast=1.05:saturation=1.06')
+    // E pode ser desligado (o autor quer o quadro cru).
+    const raw = buildSceneRenderSpec(bundle, new Map(), new Map(), { preset, quality: 'MASTER', studioFinish: false }).args.join(' ')
+    expect(raw).not.toContain('eq=contrast=1.05:saturation=1.06')
+    expect(raw).not.toContain('unsharp=5:5:0.55')
+  })
+
   it('bakes camera curves into zoompan piecewise expressions', () => {
     const bundle = plainBundleFixture()
     const shotA = '01HZZZSHOTA0000000000000000'

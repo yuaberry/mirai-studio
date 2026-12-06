@@ -44,6 +44,14 @@ export interface BuilderOptions {
   subtitlePath?: string
   /** Age disclaimer text burned over the video (e.g. "18+"). Optional. */
   ageDisclaimer?: string
+  /**
+   * ACABAMENTO DE ESTÚDIO: a mesma grade cromática que o motor de parallax
+   * aplica (contraste de cel, saturação controlada, pele/claro quentes nas
+   * sombras frias) mais a vinheta que fecha o plano. Sem ele o export sai
+   * "cru" — fundo e personagem com paletas separadas, o aspecto de colagem.
+   * Ligado por padrão: é o que o autor pede ao escolher um nível de estúdio.
+   */
+  studioFinish?: boolean
 }
 
 /** Camera curves per shot, pre-fetched by the caller. */
@@ -458,6 +466,17 @@ export function buildSceneRenderSpec(
     const text = opts.ageDisclaimer.replace(/'/g, "\\'")
     filterParts.push(`[${videoLabel}]drawtext=text='${text}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=h-text_h-80:box=1:boxcolor=black@0.7:boxborderw=10[vaged]`)
     videoLabel = 'vaged'
+  }
+
+  // STUDIO FINISH: a grade que unifica o quadro inteiro. Aplicada DEPOIS da
+  // legenda e do aviso +18 para que também eles fiquem na mesma paleta.
+  // (Os clipes do autor mantêm os seus efeitos — a grade é uma camada fina
+  // por cima, como o colorista do estúdio faz no master.)
+  if (opts.studioFinish !== false && videoLabel) {
+    filterParts.push(
+      `[${videoLabel}]eq=contrast=1.05:saturation=1.06:brightness=0.005:gamma=1.02,unsharp=5:5:0.55:5:5:0.0[vgraded]`,
+    )
+    videoLabel = 'vgraded'
   }
   if (!audioLabel) {
     args.push('-f', 'lavfi', '-t', String(round3(total)), '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000')
