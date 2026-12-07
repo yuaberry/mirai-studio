@@ -105,6 +105,15 @@ if (!animeArg || !(animeArg in STORIES)) {
  * "baixa definição" que o usuário viu. Agora a resolução vem do preset.
  */
 const qualityArg = args.indexOf('--quality') >= 0 ? args[args.indexOf('--quality') + 1] : 'full-hd'
+/**
+ * O VÍDEO JÁ PRONTO (do notebook do Kaggle, que roda em GPU de verdade).
+ *
+ * Quando o autor passa `--import-video DIR`, o gerador NÃO gera imagem nem
+ * clipe: ele importa os `shot*.mp4` daquele diretório e vai direto para a
+ * montagem (voz + mix + legenda branca + MP4 + dossiê). É a costura entre o
+ * estúdio da GPU gratuita e o app.
+ */
+const importVideoDir = args.indexOf('--import-video') >= 0 ? args[args.indexOf('--import-video') + 1] : ''
 const QUALITY = qualityPresetById(qualityArg)
 const story: Story = STORIES[animeArg]!
 /** O episódio adulto só usa os espaços que permitem NSFW (e o elenco é adulto). */
@@ -707,6 +716,31 @@ const root = GEN_ROOT
   // ------------------------------------------------------------------ 3. camadas
 
   log(`definição: ${QUALITY.label} — ${QUALITY.width}x${QUALITY.height} · crf ${QUALITY.crf} · ${QUALITY.steps} passos`)
+
+  /**
+   * MODO IMPORTAÇÃO: o vídeo veio do notebook do Kaggle (GPU de verdade).
+   * Copia os planos para `exports/` com o nome que a montagem espera e pula
+   * a geração de imagem e a composição — nada de cota, nada de slides.
+   */
+  const importados: Array<{ clip: string; dur: number }> = []
+  if (importVideoDir) {
+    const src = readdirSync(importVideoDir).filter((f) => /^shot.*\.mp4$/i.test(f)).sort()
+    log(`=== IMPORTANDO ${src.length} PLANOS DE ${importVideoDir} ===`)
+    if (src.length === 0) {
+      console.error(`nenhum shot*.mp4 em ${importVideoDir}`)
+      process.exit(1)
+    }
+    const exportsDir = join(summary.path, 'exports')
+    mkdirSync(exportsDir, { recursive: true })
+    for (const [i, f] of src.entries()) {
+      const dest = join(exportsDir, `importado-${String(i).padStart(3, '0')}.mp4`)
+      copyFileSync(join(importVideoDir, f), dest)
+      importados.push({ clip: dest, dur: 0 })
+      log(`  plano ${i + 1}/${src.length}: ${f}`)
+    }
+  }
+
+  if (!importVideoDir) {
   log('=== FASE 3: FUNDOS DE CENA (3 ângulos de arte por cena) ===')
   let frameFailures = 0
 
@@ -997,12 +1031,31 @@ const root = GEN_ROOT
   SAVE()
   log(`clipes prontos: ${composed}/${allShots.length}`)
 
+  } // fim do "if (!importVideoDir)": as fases 3-5 foram puladas
+
   // ------------------------------------------------------------------ 6. montagem
 
   log('=== FASE 6: MONTAGEM (concat + voz + legenda branca) ===')
 
   interface Segment { clip: string; voice: string | null; text: string | null; duration: number }
   const segments: Segment[] = []
+
+  if (importados.length > 0) {
+    // MODO IMPORTAÇÃO: os planos vieram do notebook do Kaggle (GPU de vero).
+    // A voz e a legenda continuam vindo do roteiro do app, na mesma ordem.
+    const todos = storyboard.listShots(episode.id)
+    for (const [i, imp] of importados.entries()) {
+      const shot = todos[i]
+      segments.push({
+        clip: imp.clip,
+        voice: shot?.voiceAssetId ? storyboard.assetAbsolutePath(shot.voiceAssetId) : null,
+        text: shot?.dialogue ? shot.dialogue.split('\n').slice(1).join(' ').trim() : null,
+        // a duração do plano importado é a do arquivo (medida de verdade)
+        duration: Number(spawnSync(ffprobeBin(), ['-v','error','-show_entries','format=duration','-of','default=nw=1:nk=1', imp.clip]).stdout.toString().trim()) || 6,
+      })
+    }
+  }
+
   for (const scene of creative.listScenes(episode.id)) {
     for (const shot of storyboard.listShots(scene.id)) {
       // Os clipes do motor próprio são `parallax-<n>-<titulo>.mp4` (o nome
