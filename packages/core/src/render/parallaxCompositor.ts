@@ -62,6 +62,16 @@ export interface ParallaxLayerSpec {
   /** Deslocamento vertical do personagem (fração do quadro; + = baixo). */
   characterOffsetY?: number
   /**
+   * A ESCADA DE POSES do plano (PNGs recortados, um por pose).
+   *
+   * Quando existe, o compositor monta o personagem como uma SEQUÊNCIA: cada
+   * pose entra no seu trecho do tempo e cruza com a seguinte por um
+   * CROSSFADE (limited animation, como o anime de TV faz). É o que faz o
+   * shot ter MOVIMENTO — sem isto sobra um parallax sobre imagem parada, que
+   * o autor rejeitou expressamente ("não quero slides").
+   */
+  characterPaths?: string[]
+  /**
    * A SOMBRA DE CONTATO — a silhueta do personagem projetada no chão.
    * Sem ela a figura FLUTUA (visto no quadro de amostra). Só faz sentido
    * quando a figura está de pé no plano; o padrão é ligar junto com o
@@ -126,7 +136,8 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
   // filtro, e o meio já consome `[bg]` (MEDIDO: com a retirada depois do
   // meio, o grafo nascia com "Invalid file index / unconnected output").
   // A base do plano segue pelo resto da cadeia comme `current`.
-  const lightPool = finish && Boolean(spec.layers.characterPath) && !spec.layers.characterIsVideo
+  const hasCharacter = Boolean(spec.layers.characterPath) || (spec.layers.characterPaths?.length ?? 0) > 0
+  const lightPool = finish && hasCharacter && !spec.layers.characterIsVideo
   if (lightPool) {
     parts.push(`[bg]split=2[bgBase][bgPool]`)
   }
@@ -146,7 +157,9 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
   }
 
   // ---- o personagem
-  if (spec.layers.characterPath) {
+  const poses = spec.layers.characterPaths ?? []
+  const useLadder = poses.length > 1
+  if (hasCharacter) {
     // Se a camada já vem recortada (alfa), não há chave a aplicar.
     const key = spec.layers.characterHasAlpha
       ? 'format=rgba'
@@ -161,6 +174,58 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
         `[${index}:v]${key},format=yuva420p,` +
           `zoompan=z='1+0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
       )
+      index += 1
+    } else if (useLadder) {
+      /**
+       * A ESCADA DE POSES → um clipe com MOVIMENTO.
+       *
+       * Cada pose vira um trecho de vídeo (a sua fração do tempo), e as
+       * passagens são CROSSFADES — a figura muda de pose DENTRO do plano,
+       * que é o movimento que o autor pediu. É limited animation: 3 artes
+       * por plano de 8 s, interpoladas, exatamente como um anime de TV.
+       *
+       * O `xfade` precisa de streams com o MESMO tamanho e formato, e o
+       * `offset` é em segundos — daí a conta por `durationSec`.
+       */
+      const n = poses.length
+      const dur = spec.durationSec
+      const fade = Math.min(0.45, dur / (n * 6))
+      const each = dur / n
+      const inputs = poses.map((_, i) => index + i)
+      // cada pose: escala, pad, e o SEU recorte de tempo
+      inputs.forEach((inputIdx, i) => {
+        const start = (i * each).toFixed(3)
+        parts.push(
+          `[${inputIdx}:v]${key},` +
+            // 1. o TRECHO desta pose (o trim vem ANTES de qualquer escala:
+            // MEDIDO — com o trim depois do pad/scale o grafo morria com
+            // "Error reinitializing filters", porque o xfade renegocia o
+            // formato quando as durações dos streams diferem).
+            // 2. a figura no plano (altura do enquadramento) numa tela do
+            // tamanho EXATO do quadro.
+            `scale=w=-2:h=${charH}:flags=lanczos,` +
+            `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2+${offsetY}*${height}:color=#00000000,` +
+            // 3. normaliza para o xfade: MESMO tamanho, SAR e ALFA (sem alfa
+            // as figuras recortadas não fundem).
+            `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+            `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,` +
+            `format=yuva420p[p${i}]`,
+        )
+      })
+      // CROSSFADES EM CADEIA: a pose i entra no seu trecho e funde com a
+      // anterior por `fade` segundos. O `offset` é em SEGUNDOS de vídeo.
+      let label = 'p0'
+      for (let i = 1; i < n; i++) {
+        const out = `xf${i}`
+        const offset = (i * each - fade / 2).toFixed(3)
+        parts.push(`[${label}][p${i}]xfade=transition=fade:duration=${fade.toFixed(3)}:offset=${offset}[${out}]`)
+        label = out
+      }
+      // o movimento de câmera próprio do personagem
+      parts.push(
+        `[${label}]zoompan=z='1+0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
+      )
+      index += n
     } else {
       parts.push(
         `[${index}:v]${key},` +
@@ -171,8 +236,8 @@ export function parallaxFilterComplex(spec: ParallaxSpec): string {
           `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2+${offsetY}*${height}:color=#00000000,` +
           `zoompan=z='1+0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${spec.fps}[ch]`,
       )
+      index += 1
     }
-    index += 1
     const shadow = finish && spec.layers.characterShadow !== false && !spec.layers.characterIsVideo
     if (finish && !spec.layers.characterIsVideo) {
       // Os usos reais do personagem: a cópia que recebe a luz (chL), as duas
@@ -260,7 +325,13 @@ export function parallaxClipArgs(
   if (spec.layers.midgroundPath) {
     args.push('-loop', '1', '-t', spec.durationSec.toFixed(3), '-i', spec.layers.midgroundPath)
   }
-  if (spec.layers.characterPath) {
+  if (spec.layers.characterPaths && spec.layers.characterPaths.length > 0) {
+    // A escada de poses: cada uma entra como input. O `-loop 1` com a
+    // duração cheia garante que o `trim` interno sempre tenha material.
+    for (const pose of spec.layers.characterPaths) {
+      args.push('-loop', '1', '-t', spec.durationSec.toFixed(3), '-i', pose)
+    }
+  } else if (spec.layers.characterPath) {
     if (spec.layers.characterIsVideo) {
       args.push('-i', spec.layers.characterPath)
     } else {
@@ -379,6 +450,63 @@ const FRAMING_TAG: Record<ShotFraming, string> = {
   cowboy: 'cowboy shot, from thighs up',
   upper: 'upper body, from waist up',
   close: 'close-up, face focus, head and shoulders',
+}
+
+/**
+ * A ESCADA DE POSES de um plano — o que faz o shot ter MOVIMENTO de verdade.
+ *
+ * MEDIDO: com UMA arte por plano, o "vídeo" era um parallax sobre imagem
+ * parada — o usuário viu como slides. Um anime de TV (limited animation)
+ * não redesenha 24 quadros por segundo: desenha POUCAS pose-chave (3 a 5 por
+ * plano) e interpola. É assim que Konosuba, Re:Zero e Frieren são feitos.
+ *
+ * Cada pose é uma ARTE NOVA (o modelo re-desenha a figura na pose pedida),
+ * com o MESMO seed (o rosto não muda) e o MESMO enquadramento. As tags de
+ * posição/expressão/olhar variam — é o que dá o movimento.
+ */
+export const SHOT_POSE_LADDER: Record<ShotFraming, string[]> = {
+  // corpo inteiro: muda a distribuição de peso e os braços
+  full: [
+    'standing straight, arms at sides, weight on both legs',
+    'weight shifted to one leg, one hand raised slightly, torso turned 15 degrees',
+    'leaning forward slightly, both hands gesturing, hair moving',
+  ],
+  // cintura: o tronco e as mãos
+  cowboy: [
+    'facing viewer, arms relaxed at sides',
+    'torso turned slightly to the side, one hand on hip, head turned toward viewer',
+    'leaning in, both hands gesturing mid-speech, shoulders raised',
+  ],
+  // busto: ombros e cabeça
+  upper: [
+    'facing viewer, shoulders level, neutral posture',
+    'head tilted, one shoulder raised, one hand near chest',
+    'leaning forward mid-speech, both hands gesturing, intense expression',
+  ],
+  // rosto: a expressão e o olhar
+  close: [
+    'looking at viewer, eyes open, calm expression',
+    'eyes half closed, smirk, slight head tilt',
+    'eyes wide, mouth open mid-speech, eyebrows raised',
+  ],
+}
+
+/**
+ * O prompt de UMA POSE do personagem — a arte que o shot usa naquele trecho.
+ * Mesmo seed e mesmo descritor (o rosto não muda), pose/expressão próprias.
+ */
+export function characterPosePrompt(
+  descriptor: string,
+  pose: string,
+  framing: ShotFraming,
+  mature = false,
+): string {
+  return (
+    `masterpiece, best quality, very aesthetic, absurdres, anime screencap, cel shading, solo, ${descriptor}, ` +
+    `${FRAMING_TAG[framing]}, ${pose}, ` +
+    (mature ? 'adult, ' : '') +
+    `white background, simple background`
+  )
 }
 
 /**

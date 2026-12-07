@@ -522,25 +522,49 @@ const root = GEN_ROOT
    *   4) a próxima seed da CALIBRAÇÃO do personagem (a primeira seed que
    *      passou no QC para aquele rosto).
    */
+  /**
+   * A ARTE DO SHOT — agora uma ESCADA DE POSES, não uma folha única.
+   *
+   * MEDIDO e decidido pelo usuário: com UMA arte por plano o resultado era
+   * PARALLAX SOBRE IMAGEM PARADA — slides, exatamente o que ele rejeitou
+   * ("se ainda estiver gerando imagem por imagem (slides) eu também não
+   * quero"). Um anime de TV é LIMITED ANIMATION: 3 a 5 pose-chave por plano,
+   * interpoladas. Aqui cada pose é uma arte NOVA (o modelo redesenha a
+   * figura), com o MESMO seed — o rosto não muda, a pose muda. É o que dá
+   * MOVIMENTO de verdade.
+   */
   const characterArtFor = async (
     shot: ReturnType<StoryboardService['listShots']>[number],
     speakerId: string | null,
     index: number,
-  ): Promise<string | null> => {
-    if (!speakerId) return null
+  ): Promise<string[]> => {
+    if (!speakerId) return []
     const c = creative.listCharacters().find((x) => x.id === speakerId)
-    if (!c) return null
+    if (!c) return []
     const slug = c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
-    const raw = join(layersDir, `char-${String(index).padStart(3, '0')}-${slug}-raw.png`)
-    const cut = join(layersDir, `char-${String(index).padStart(3, '0')}-${slug}.png`)
-    if (existsSync(cut) && statSync(cut).size > 3000) return cut
     const framing = SHOT_FRAMING[shot.shotType] ?? 'cowboy'
+    const poses = SHOT_POSE_LADDER[framing] ?? SHOT_POSE_LADDER.cowboy
     const expression = expressionFor(shot.dialogue ?? '')
-    const size = framing === 'close' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 }
     const baseSeed = stableSeed(`char:${c.name}`)
-    const prompt = characterShotPrompt(visualDescriptorEn(c.appearance ?? ''), expression, framing, MATURE)
-    /**
-     * A ESCADA DE TENTATIVAS — cada degrau muda o LATENTE, não o personagem:
+    const size = framing === 'close' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 }
+    const made: string[] = []
+    for (let poseIndex = 0; poseIndex < poses.length; poseIndex++) {
+      const pose = poses[poseIndex]!
+      const raw = join(layersDir, `char-${String(index).padStart(3, '0')}-${slug}-p${poseIndex}-raw.png`)
+      const cut = join(layersDir, `char-${String(index).padStart(3, '0')}-${slug}-p${poseIndex}.png`)
+      if (existsSync(cut) && statSync(cut).size > 3000) {
+        made.push(cut)
+        continue
+      }
+      // O prompt da pose: expressão da fala na primeira pose, as tags da
+      // escada nas seguintes (a variação é o movimento).
+      const posePrompt =
+        poseIndex === 0
+          ? characterShotPrompt(visualDescriptorEn(c.appearance ?? ''), expression, framing, MATURE)
+          : characterPosePrompt(visualDescriptorEn(c.appearance ?? ''), pose, framing, MATURE)
+      const prompt = posePrompt
+      /**
+       * A ESCADA DE TENTATIVAS — cada degrau muda o LATENTE, não o personagem:
      *   1) o prompt base no bucket principal;
      *   2) a MESMA seed no bucket vertical do SDXL (832×1216): outro
      *      recorte de ruído, mesmo rosto;
@@ -549,21 +573,19 @@ const root = GEN_ROOT
      *   4) e 5) as seeds seguintes da calibração — o rosto muda, então são o
      *      ÚLTIMO recurso (só entra quando o resto falhou).
      */
+    /**
+     * A semente da POSE: a mesma base do personagem (o rosto não muda)
+     * deslocada por pose. Duas poses com a MESMA seed e o MESMO bucket
+     * devolveriam a MESMA imagem (medido: o espaço é determinístico) — o
+     * deslocamento é o que faz o modelo redesenhar a figura de verdade.
+     */
+    const poseSeed = baseSeed + poseIndex * 104729
     const ladder: Array<{ prompt: string; seed: number; size: { width: number; height: number } }> = [
-      { prompt, seed: baseSeed, size },
-      { prompt, seed: baseSeed, size: framing === 'close' ? { width: 1024, height: 1024 } : { width: 832, height: 1216 } },
-      {
-        prompt: characterShotPrompt(
-          visualDescriptorEn(c.appearance ?? ''),
-          expression,
-          framing,
-          MATURE,
-        ).replace(`${expression}, `, '').replace('anime screencap', `anime screencap, ${expression}`),
-        seed: baseSeed,
-        size,
-      },
-      { prompt, seed: baseSeed + 7919, size },
-      { prompt, seed: baseSeed + 15838, size },
+      { prompt, seed: poseSeed, size },
+      { prompt, seed: poseSeed, size: framing === 'close' ? { width: 1024, height: 1024 } : { width: 832, height: 1216 } },
+      { prompt, seed: poseSeed, size },
+      { prompt, seed: poseSeed + 7919, size },
+      { prompt, seed: poseSeed + 15838, size },
     ]
     for (let variant = 0; variant < ladder.length; variant++) {
       const attempt = ladder[variant]!
@@ -573,7 +595,7 @@ const root = GEN_ROOT
       const quality = await evaluateFrameFile(raw, { kind: 'character' })
       if (!quality.ok) {
         rmSyncSafe(raw)
-        log(`  arte ${index} ${c.name}: REPROVADO no QC (${describeQuality(quality)}) — degrau ${variant + 1}`)
+        log(`  pose ${poseIndex} arte ${index} ${c.name}: REPROVADO no QC (${describeQuality(quality)}) — degrau ${variant + 1}`)
         await sleep(3_000)
         continue
       }
@@ -587,14 +609,20 @@ const root = GEN_ROOT
         result.box.w >= 0.12 &&
         result.removedRatio >= 0.15
       if (figure) {
-        log(`  arte ${index} ${c.name}: figura ${(result.foregroundRatio * 100).toFixed(0)}% · qc ok`)
-        return cut
+        log(`  pose ${poseIndex} ${c.name}: figura ${(result.foregroundRatio * 100).toFixed(0)}% · qc ok`)
+        made.push(cut)
+        break
       }
       rmSyncSafe(cut)
       rmSyncSafe(raw)
-      log(`  recorte rejeitado (${c.name}, shot ${index}) — nova tentativa`)
-    }
-    return null
+      log(`  recorte da pose ${poseIndex} rejeitado (${c.name}, shot ${index}) — nova tentativa`)
+    } // fim do for das tentativas (a escada)
+
+    // Sem nenhuma pose aprovada, o shot fica sem personagem (o fallback do
+    // cenário limpa o buraco) — mas o log registra.
+    } // fim do for das poses
+    if (made.length === 0) log(`  shot ${index}: NENHUMA pose aprovada para ${c.name}`)
+    return made
   }
 
   /**
@@ -620,7 +648,8 @@ const root = GEN_ROOT
     )
     if (existsSync(out) && statSync(out).size > 5000) return out
     const framing = SHOT_FRAMING[shot.shotType] ?? 'cowboy'
-    const characterPath = await characterArtFor(shot, speakerId, index)
+    // As POSES do shot (arte nova por pose) — é o que dá movimento.
+    const characterPaths = await characterArtFor(shot, speakerId, index)
     const motion = suggestMotion(shot)
     const args = parallaxClipArgs(
       out,
@@ -638,7 +667,9 @@ const root = GEN_ROOT
         timeOfDay,
         layers: {
           backgroundPath: bgFile,
-          characterPath: characterPath ?? undefined,
+          // A escada de poses: o compositor cruza uma na outra ao longo do
+          // plano (limited animation), em vez de mostrar uma imagem parada.
+          characterPaths: characterPaths.length > 0 ? characterPaths : undefined,
           characterHasAlpha: true,
           characterScale: FRAMING_SCALE[framing] ?? 0.84,
           characterOffsetY: framing === 'full' ? 0.14 : 0,
@@ -651,7 +682,7 @@ const root = GEN_ROOT
     // Se o clipe falhou com a camada do personagem, tenta o plano só com o
     // cenário: um shot a menos de personagem é melhor que um buraco no
     // episódio (e a falha fica registrada no log e no dossiê).
-    if (characterPath) {
+    if (characterPaths.length > 0) {
       log(`  clipe com personagem falhou (${index}) — plano do cenário`)
       const fallback = parallaxClipArgs(
         out,

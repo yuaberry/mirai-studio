@@ -20,7 +20,7 @@ import {
   regionChangedRatio,
   rgbToHex,
 } from '../src/render/framePrep'
-import { parallaxFilterComplex } from '../src/render/parallaxCompositor'
+import { parallaxFilterComplex, SHOT_POSE_LADDER, characterPosePrompt } from '../src/render/parallaxCompositor'
 
 const dir = mkdtempSync(join(tmpdir(), 'mirai-frameprep-'))
 
@@ -308,5 +308,64 @@ describe('o compositor em Full HD', () => {
       expect(graph).toContain('scale=w=-2:')
       expect(graph).not.toContain('scale=w=-1:')
     }
+  })
+})
+
+describe('a escada de poses — o que faz o shot ter MOVIMENTO', () => {
+  const base = {
+    preset: 'pushIn' as const,
+    durationSec: 6,
+    fps: 24,
+    width: 1920,
+    height: 1080,
+    finish: false,
+    layers: {
+      backgroundPath: '/tmp/bg.png',
+      characterPaths: ['/tmp/p0.png', '/tmp/p1.png', '/tmp/p2.png'],
+      characterHasAlpha: true,
+      characterScale: 0.84,
+    },
+  }
+
+  it('monta os crossfades entre as poses (limited animation)', () => {
+    const filter = parallaxFilterComplex(base)
+    expect(filter).toContain('xfade=transition=fade')
+    // 3 poses = 2 crossfades em cadeia
+    expect(filter.match(/xfade/g)?.length).toBe(2)
+    // cada pose vira um input normalizado para o MESMO formato
+    expect(filter).toContain('format=yuva420p[p0]')
+    expect(filter).toContain('format=yuva420p[p1]')
+    expect(filter).toContain('format=yuva420p[p2]')
+  })
+
+  it('os offsets dos crossfades caem dentro da duração do plano', () => {
+    const filter = parallaxFilterComplex(base)
+    const offsets = [...filter.matchAll(/offset=([\d.]+)/g)].map((m) => Number(m[1]))
+    expect(offsets.length).toBe(2)
+    for (const o of offsets) {
+      expect(o).toBeGreaterThan(0)
+      expect(o).toBeLessThan(base.durationSec)
+    }
+    // a segunda pose entra DEPOIS da primeira
+    expect(offsets[1]).toBeGreaterThan(offsets[0])
+  })
+
+  it('com UMA pose só, não há crossfade (o comportamento antigo)', () => {
+    const filter = parallaxFilterComplex({ ...base, layers: { ...base.layers, characterPaths: ['/tmp/p0.png'] } })
+    expect(filter).not.toContain('xfade')
+  })
+
+  it('a escada de prompts dá 3 poses por enquadramento', () => {
+    expect(SHOT_POSE_LADDER.cowboy.length).toBeGreaterThanOrEqual(3)
+    expect(SHOT_POSE_LADDER.close.length).toBeGreaterThanOrEqual(3)
+    for (const pose of SHOT_POSE_LADDER.cowboy) expect(pose.length).toBeGreaterThan(10)
+  })
+
+  it('o prompt de pose mantém a assinatura e o fundo branco', () => {
+    const p = characterPosePrompt('1girl, long light brown hair, amber eyes, school uniform', 'head tilted, one hand on hip', 'cowboy')
+    expect(p).toContain('masterpiece, best quality')
+    expect(p).toContain('cowboy shot')
+    expect(p).toContain('head tilted, one hand on hip')
+    expect(p).toContain('white background, simple background')
   })
 })
