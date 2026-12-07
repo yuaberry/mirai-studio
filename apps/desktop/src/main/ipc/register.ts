@@ -9,6 +9,8 @@ import { handleIpc } from './router'
 import { toOpenedProject, type Container } from '../bootstrap'
 import { readdirSync } from 'node:fs'
 import { join, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { newEntityId, LicenseService } from '@mirai/core'
 import { RenderService, NotesImportService, DossierService, EpubService, DocxService, type DossierData } from '@mirai/core'
@@ -1717,6 +1719,67 @@ export function registerIpcHandlers(c: Container): void {
       checkpoints: checkpoints.length,
     })
     return { ...gate, checkpoints }
+  })
+
+  // ---- GPU gratuita do Kaggle: credencial + teste real --------------------
+  // A credencial vive em ~/.kaggle/kaggle.json (permissão 600) e NUNCA no
+  // repositório. O teste é real: o CLI do Kagaclea valida a chave.
+  const kaggleDir = () => join(homedir(), '.kaggle')
+  const kaggleFile = () => join(kaggleDir(), 'kaggle.json')
+
+  handleIpc('gpu:kaggleStatus', () => {
+    try {
+      const raw = readFileSync(kaggleFile(), 'utf8')
+      const parsed = JSON.parse(raw) as { username?: string; key?: string }
+      const configured = Boolean(parsed?.username && parsed?.key)
+      return { configured, valid: configured, username: parsed?.username ?? '', error: '' }
+    } catch {
+      return { configured: false, valid: false, username: '', error: 'kaggle.json não encontrado em ~/.kaggle' }
+    }
+  })
+
+  handleIpc('gpu:kaggleSave', (req) => {
+    const payload = String(req.payload ?? '').trim()
+    let parsed: { username?: string; key?: string }
+    try {
+      parsed = JSON.parse(payload)
+    } catch {
+      return { configured: false, valid: false, username: '', error: 'Isso não é um JSON válido — cole o conteúdo inteiro do arquivo.' }
+    }
+    if (!parsed?.username || !parsed?.key) {
+      return { configured: false, valid: false, username: '', error: 'Faltam "username" ou "key" no JSON.' }
+    }
+    // grava com permissão 600 (só o dono lê)
+    mkdirSync(kaggleDir(), { recursive: true })
+    writeFileSync(kaggleFile(), JSON.stringify({ username: parsed.username, key: parsed.key }), { mode: 0o600 })
+    // TESTE REAL: o CLI do Kaggle valida a chave contra a API
+    const probe = spawnSync('python3', ['-m', 'kaggle', 'kernels', 'list', '--mine', '-p', '1'], {
+      encoding: 'utf8',
+      env: { ...process.env, KAGGLE_CONFIG_DIR: kaggleDir() },
+      timeout: 60_000,
+    })
+    const out = `${probe.stdout ?? ''}${probe.stderr ?? ''}`
+    /**
+     * O teste REAL, e por que ele é assim.
+     * MEDIDO: com credencial inválida o CLI do Kaggle imprime
+     * "Authentication required to call the Kaggle API." e SAI COM CÓDIGO 0 —
+     * confiar no `status` aceitava qualquer credencial. E uma frase como
+     * "No kernels found" (sem kernel algum) é SUCESSO legítimo.
+     * Por isso o veredito olha o TEXTO, não o código de saída.
+     */
+    if (probe.error) {
+      return { configured: true, valid: false, username: parsed.username, error: `CLI do Kaggle ausente: ${probe.error.message}` }
+    }
+    const recusado = /Authentication required|Unauthorized|403 Forbidden|401|Invalid credentials|invalid api key|Could not find|username.*not found|Forbidden/i.test(out)
+    if (recusado) {
+      return { configured: true, valid: false, username: parsed.username, error: 'A chave foi recusada pelo Kaggle — gere um novo token em kaggle.com/settings → API.' }
+    }
+    // sucesso: lista (com ou sem kernels) — o CLI devolve a tabela ou "No kernels"
+    if (/No kernels|Ref|Title|Language|Last Run|kernel/i.test(out)) {
+      return { configured: true, valid: true, username: parsed.username, error: '' }
+    }
+    // saída desconhecida: NÃO afirma que está conectado
+    return { configured: true, valid: false, username: parsed.username, error: `Resposta inesperada do Kaggle: ${out.trim().slice(0, 120)}` }
   })
 
   // O estado do agente de tempo real — o celular só confia no botão se esta

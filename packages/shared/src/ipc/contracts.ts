@@ -1783,6 +1783,21 @@ export const ipcContracts = {
     response: LocalPreflightResult,
   },
 
+  // ---- GPU gratuita do Kaggle -----------------------------------------------------
+  /** Lê a credencial gravada em ~/.kaggle/kaggle.json (nunca no repositório). */
+  'gpu:kaggleStatus': {
+    request: emptyRequest,
+    response: z.object({ configured: z.boolean(), valid: z.boolean(), username: z.string(), error: z.string() }),
+  },
+  /**
+   * Grava a credencial (o conteúdo do kaggle.json) e TESTA de verdade contra
+   * a API do Kaggle — um token podre não passa daqui.
+   */
+  'gpu:kaggleSave': {
+    request: z.object({ payload: z.string().min(2).max(4000) }),
+    response: z.object({ configured: z.boolean(), valid: z.boolean(), username: z.string(), error: z.string() }),
+  },
+
   // ---- Collaboration (v2.1) ------------------------------------------------------
   'server:status': {
     request: emptyRequest,

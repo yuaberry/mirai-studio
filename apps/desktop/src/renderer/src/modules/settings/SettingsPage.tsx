@@ -22,6 +22,7 @@ import { MotionCard } from './MotionCard'
 import { TtsVoiceCard } from './TtsVoiceCard'
 import { SyncCard } from './SyncCard'
 import { LocalGpuPanel } from './LocalGpuPanel'
+import { KaggleGpuCard } from './KaggleGpuCard'
 import { Badge, Button, Card, Input, Label, SectionTitle, Select, Spinner } from '../../system/ui'
 import { ErrorState } from '../../system/EmptyState'
 import { Kbd } from '../../system/ui'
@@ -619,6 +620,9 @@ function ProvidersCard() {
           <p className="mt-1.5 text-[10px] text-mirai-faint">
             All three fields (key, URL, model) enable the “Generate (AI)” button on storyboard shots.
           </p>
+          {/* A GPU GRATUITA na nuvem — o caminho de quem não tem GPU própria. */}
+          <KaggleGpuCard />
+
           {/* The user's OWN GPU — configured and diagnosed here, never guessed. */}
           <LocalGpuPanel
             capability="image"
