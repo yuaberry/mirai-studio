@@ -21,7 +21,7 @@
  * Nada de mock: cada fase toca o provider/encoder real e falha alto com o
  * motivo quando o mundo real recusa.
  */
-import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, statSync, renameSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, statSync, renameSync, readdirSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -740,6 +740,48 @@ const root = GEN_ROOT
     }
   }
 
+  const rmSyncSafe = (file: string) => {
+    try {
+      const { rmSync } = require('node:fs') as typeof import('node:fs')
+      rmSync(file, { force: true })
+    } catch {
+      /* um arquivo que não some não impede a retentativa */
+    }
+  }
+
+  /** O volume médio de um arquivo (dB). O FFmpeg reporta -91 dB no silêncio. */
+  const meanVolumeDb = (file: string): number => {
+    try {
+      const r = spawnSync(FFMPEG, ['-i', file, '-af', 'volumedetect', '-f', 'null', '-'])
+      const m = /mean_volume: (-?[\d.]+) dB/.exec(String(r.stderr ?? ''))
+      return m ? Number(m[1]) : -100
+    } catch {
+      return -100
+    }
+  }
+
+  /**
+   * Um mp3 só é voz se DECODIFICAR **E** TER SOM.
+   * MEDIDO: um mp3 de 3 s com o áudio mudo passa na checagem de duração e
+   * entra na montagem — e o resultado é um episódio sem voz nenhuma (foi o
+   * "não estou ouvindo nada"). Agora o volume é medido antes de usar.
+   */
+  const audioIsValid = (file: string): boolean => {
+    try {
+      const p = spawnSync(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file])
+      const d = Number(p.stdout.toString().trim())
+      if (!Number.isFinite(d) || d <= 0.1) return false
+      const mean = meanVolumeDb(file)
+      if (mean <= -45) {
+        log(`  voz mula (${mean} dB) — descartando`)
+        return false
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   if (!importVideoDir) {
   log('=== FASE 3: FUNDOS DE CENA (3 ângulos de arte por cena) ===')
   let frameFailures = 0
@@ -890,47 +932,7 @@ const root = GEN_ROOT
 
   /** Um mp3 só é voz se DECODIFICAR: um corte de resposta do Edge (medido:
    *  1 em 140) tem 33 KB e não toca. Prova antes de usar. */
-  const rmSyncSafe = (file: string) => {
-    try {
-      const { rmSync } = require('node:fs') as typeof import('node:fs')
-      rmSync(file, { force: true })
-    } catch {
-      /* um arquivo que não some não impede a retentativa */
-    }
-  }
-
-  /** O volume médio de um arquivo (dB). O FFmpeg reporta -91 dB no silêncio. */
-  const meanVolumeDb = (file: string): number => {
-    try {
-      const r = spawnSync(FFMPEG, ['-i', file, '-af', 'volumedetect', '-f', 'null', '-'])
-      const m = /mean_volume: (-?[\d.]+) dB/.exec(String(r.stderr ?? ''))
-      return m ? Number(m[1]) : -100
-    } catch {
-      return -100
-    }
-  }
-
-  /**
-   * Um mp3 só é voz se DECODIFICAR **E** TER SOM.
-   * MEDIDO: um mp3 de 3 s com o áudio mudo passa na checagem de duração e
-   * entra na montagem — e o resultado é um episódio sem voz nenhuma (foi o
-   * "não estou ouvindo nada"). Agora o volume é medido antes de usar.
-   */
-  const audioIsValid = (file: string): boolean => {
-    try {
-      const p = spawnSync(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file])
-      const d = Number(p.stdout.toString().trim())
-      if (!Number.isFinite(d) || d <= 0.1) return false
-      const mean = meanVolumeDb(file)
-      if (mean <= -45) {
-        log(`  voz mula (${mean} dB) — descartando`)
-        return false
-      }
-      return true
-    } catch {
-      return false
-    }
-  }
+  } // fim do bloco das fases 3 (fundos) — a voz roda SEMPRE
 
   // ------------------------------------------------------------------ 4. vozes
 
@@ -973,6 +975,9 @@ const root = GEN_ROOT
 
   // ------------------------------------------------------------------ 5. clipes
 
+  // Sem importação: gera os clipes em parallax normalmente.
+  // Com importação: os clipes JÁ existêm (vieram do notebook) — a fase 5 é pulada.
+  if (!importVideoDir) {
   log('=== FASE 5: CLIPES EM PARALLAX (fundo + personagem recortado) ===')
   let composed = 0
   const ANGLES_CYCLE: Array<'wide' | 'medium' | 'detail'> = ['wide', 'medium', 'detail']
@@ -1030,8 +1035,7 @@ const root = GEN_ROOT
   state.clips = composed
   SAVE()
   log(`clipes prontos: ${composed}/${allShots.length}`)
-
-  } // fim do "if (!importVideoDir)": as fases 3-5 foram puladas
+  } // fim do bloco da fase 5 — com importação os clipes já existem
 
   // ------------------------------------------------------------------ 6. montagem
 
@@ -1043,7 +1047,9 @@ const root = GEN_ROOT
   if (importados.length > 0) {
     // MODO IMPORTAÇÃO: os planos vieram do notebook do Kaggle (GPU de vero).
     // A voz e a legenda continuam vindo do roteiro do app, na mesma ordem.
-    const todos = storyboard.listShots(episode.id)
+    // MEDIDO: `listShots` recebe o ID da CENA, não do episódio — passar o
+    // episódio devolvia "Scene not found" e derrubava a montagem.
+    const todos = creative.listScenes(episode.id).flatMap((sc) => storyboard.listShots(sc.id))
     for (const [i, imp] of importados.entries()) {
       const shot = todos[i]
       segments.push({
