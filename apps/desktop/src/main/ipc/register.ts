@@ -1753,7 +1753,7 @@ export function registerIpcHandlers(c: Container): void {
     mkdirSync(kaggleDir(), { recursive: true })
     writeFileSync(kaggleFile(), JSON.stringify({ username: parsed.username, key: parsed.key }), { mode: 0o600 })
     // TESTE REAL: o CLI do Kaggle valida a chave contra a API
-    const probe = spawnSync('python3', ['-m', 'kaggle', 'kernels', 'list', '--mine', '-p', '1'], {
+    const probe = spawnSync('python3', ['-m', 'kaggle', 'kernels', 'list', '--user', parsed.username, '-p', '1'], {
       encoding: 'utf8',
       env: { ...process.env, KAGGLE_CONFIG_DIR: kaggleDir() },
       timeout: 60_000,
@@ -1770,15 +1770,29 @@ export function registerIpcHandlers(c: Container): void {
     if (probe.error) {
       return { configured: true, valid: false, username: parsed.username, error: `CLI do Kaggle ausente: ${probe.error.message}` }
     }
-    const recusado = /Authentication required|Unauthorized|403 Forbidden|401|Invalid credentials|invalid api key|Could not find|username.*not found|Forbidden/i.test(out)
+    /**
+     * O VEREDITO — medido ao vivo com a credencial real do autor (usuário
+     * aishuyua18) contra uma credencial podre, no mesmo comando:
+     *
+     *   credencial VÁLIDA  → "Not found"          (autenticado, sem kernels)
+     *   credencial INVÁLIDA→ "Authentication required to call the Kaggle API."
+     *
+     * O erro que o autor viu ("Resposta inesperada: Not Found") nasceu daqui:
+     * eu exigia uma tabela de kernels como prova de sucesso, e "Not found" —
+     * que É o sucesso de quem nunca subiu notebook — caía no "desconhecido".
+     */
+    const recusado = /Authentication required|Unauthorized|403 Forbidden|\b401\b|Invalid credentials|invalid api key|Forbidden/i.test(out)
     if (recusado) {
       return { configured: true, valid: false, username: parsed.username, error: 'A chave foi recusada pelo Kaggle — gere um novo token em kaggle.com/settings → API.' }
     }
-    // sucesso: lista (com ou sem kernels) — o CLI devolve a tabela ou "No kernels"
-    if (/No kernels|Ref|Title|Language|Last Run|kernel/i.test(out)) {
+    // SUCESSO autenticado: tabela de kernels, ou "Not found" (sem kernels ainda)
+    if (/Not found/i.test(out)) {
       return { configured: true, valid: true, username: parsed.username, error: '' }
     }
-    // saída desconhecida: NÃO afirma que está conectado
+    if (/Ref|Title|Language|Last Run|kernel/i.test(out)) {
+      return { configured: true, valid: true, username: parsed.username, error: '' }
+    }
+    // saída realmente desconhecida: NÃO afirma que está conectado
     return { configured: true, valid: false, username: parsed.username, error: `Resposta inesperada do Kaggle: ${out.trim().slice(0, 120)}` }
   })
 
