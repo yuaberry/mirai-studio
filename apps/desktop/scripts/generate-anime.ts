@@ -114,6 +114,16 @@ const qualityArg = args.indexOf('--quality') >= 0 ? args[args.indexOf('--quality
  * estúdio da GPU gratuita e o app.
  */
 const importVideoDir = args.indexOf('--import-video') >= 0 ? args[args.indexOf('--import-video') + 1] : ''
+/**
+ * --gpu kaggle: roda o estúdio inteiro na GPU GRATUITA do Kaggle AUTOMATICAMENTE.
+ * O gerador sobe o notebook com o elenco deste projeto, dispara a execução,
+ * espera e baixa os planos — sem nenhum clique do usuário. Depois segue o
+ * fluxo normal (importa os planos → voz → legenda → MP4 → dossiê).
+ *
+ * As credenciais vêm do ambiente (KAGGLE_USERNAME/KAGGLE_KEY) ou do arquivo
+ * ~/.kaggle/kaggle.json — o app as grava quando o usuário faz o único setup.
+ */
+const gpuBackend = args.indexOf('--gpu') >= 0 ? args[args.indexOf('--gpu') + 1] : ''
 const QUALITY = qualityPresetById(qualityArg)
 const story: Story = STORIES[animeArg]!
 /** O episódio adulto só usa os espaços que permitem NSFW (e o elenco é adulto). */
@@ -713,6 +723,71 @@ const root = GEN_ROOT
     return null
   }
 
+  /**
+   * MODO GPU REMOTA (Kaggle): delega a geração dos planos à GPU gratuita e
+   * devolve a pasta com os shot*.mp4. É aqui que o "tudo automático" acontece:
+   * o autor não clica em nada depois do setup único das credenciais.
+   */
+  const runRemoteGpu = async (): Promise<string> => {
+    /**
+     * Os caminhos são resolvidos a partir do DIRETÓRIO DO SCRIPT, não do
+     * `process.cwd()` — MEDIDO: o gerador roda de `apps/desktop`, e o caminho
+     * relativo montava `/home/llinux/tools/kaggle/…` (inexistente).
+     * A busca sobe até achar a pasta `tools/kaggle`.
+     */
+    const findRepoDir = (): string => {
+      let dir = __dirname
+      for (let d = 0; d < 8; d++) {
+        const candidate = join(dir, 'tools', 'kaggle')
+        if (existsSync(candidate)) return candidate
+        const parent = dirname(dir)
+        if (parent === dir) break
+        dir = parent
+      }
+      return join(__dirname, '..', '..', '..', 'tools', 'kaggle')
+    }
+    const kaggleDir = findRepoDir()
+    const runner = join(kaggleDir, 'kaggle_runner.py')
+    const notebook = join(kaggleDir, 'anime_gpu.ipynb')
+    const pipeline = join(kaggleDir, 'anime_pipeline.py')
+    const outDir = join(root, 'kaggle-planos')
+    const cast = creative.listCharacters().map((c) => ({
+      name: c.name,
+      descriptor: visualDescriptorEn(c.appearance ?? ''),
+      seed: stableSeed(`char:${c.name}`),
+    }))
+    const shots = Math.min(allShots.length, Number(args.indexOf('--shots') >= 0 ? args[args.indexOf('--shots') + 1] : 40))
+    const username = process.env.KAGGLE_USERNAME ?? ''
+    const key = process.env.KAGGLE_KEY ?? ''
+    log(`GPU remota (Kaggle): ${shots} planos, ${cast.length} personagens`)
+    const r = spawnSync('python3', [
+      runner, 'run',
+      '--notebook', notebook,
+      '--pipeline', pipeline,
+      '--cast', JSON.stringify(cast),
+      '--shots', String(shots),
+      // A duração de casa plano: o alvo do episódio dividido pelos planos.
+      // O alvo vem daqui porque `targetSeconds` e `manifest` só existem nas
+      // fases 6 e 7 (MEDIDO: usá-los antes dava "Cannot access … before
+      // initialization"). 23 min é o alvo do Nagatoro.
+      '--seconds', String(Math.round(((story.targetMinutes ?? 23) * 60 / shots) * 10) / 10),
+      '--animate',
+      '--timeout', '21600',
+      '--out', outDir,
+      ...(username && key ? ['--username', username, '--key', key] : []),
+    ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    if (r.status !== 0 || !existsSync(outDir)) {
+      log(`GPU remota falhou: ${(r.stderr ?? '').slice(-400)}`)
+      throw new Error('a GPU remota não entregou os planos')
+    }
+    log(`GPU remota entregou os planos em ${outDir}`)
+    return outDir
+  }
+
+  // A GPU remota roda ANTES de qualquer uso de `effectiveImportDir`.
+  const remoteDir = gpuBackend === 'kaggle' && !importVideoDir ? await runRemoteGpu() : ''
+  const effectiveImportDir = importVideoDir || remoteDir
+
   // ------------------------------------------------------------------ 3. camadas
 
   log(`definição: ${QUALITY.label} — ${QUALITY.width}x${QUALITY.height} · crf ${QUALITY.crf} · ${QUALITY.steps} passos`)
@@ -723,9 +798,9 @@ const root = GEN_ROOT
    * a geração de imagem e a composição — nada de cota, nada de slides.
    */
   const importados: Array<{ clip: string; dur: number }> = []
-  if (importVideoDir) {
-    const src = readdirSync(importVideoDir).filter((f) => /^shot.*\.mp4$/i.test(f)).sort()
-    log(`=== IMPORTANDO ${src.length} PLANOS DE ${importVideoDir} ===`)
+  if (effectiveImportDir) {
+    const src = readdirSync(effectiveImportDir).filter((f) => /^shot.*\.mp4$/i.test(f)).sort()
+    log(`=== IMPORTANDO ${src.length} PLANOS DE ${effectiveImportDir} ===`)
     if (src.length === 0) {
       console.error(`nenhum shot*.mp4 em ${importVideoDir}`)
       process.exit(1)
@@ -782,7 +857,7 @@ const root = GEN_ROOT
     }
   }
 
-  if (!importVideoDir) {
+  if (!effectiveImportDir) {
   log('=== FASE 3: FUNDOS DE CENA (3 ângulos de arte por cena) ===')
   let frameFailures = 0
 
