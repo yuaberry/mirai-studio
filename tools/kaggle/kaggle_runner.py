@@ -80,7 +80,11 @@ def credentials(username: str, key: str, workdir: Path) -> dict:
 def kernel_metadata(username: str, slug: str, internet: bool = True) -> dict:
     return {
         "id": f"{username}/{slug}",
-        "title": "Mirai Studio — Geração de Anime",
+        # MEDIDO: o Kagaglea deriva o SLUG do TÍTULO. "Mirai Studio — Geração
+        # de Anime" virava "mirai-studio-gera-o-de-anime" e o id consultado
+        # não batia → "Permission denied / wrong kernel slug". Este título
+        # slugifica para exatamente "mirai-studio-anime" (o id declarado).
+        "title": "Mirai Studio Anime",
         "code_file": NOTEBOOK_NAME,
         "language": "python",
         "kernel_type": "notebook",
@@ -129,8 +133,12 @@ def push_and_run(notebook: Path, workdir: Path, username: str, slug: str, env: d
     r = kaggle(["kernels", "push", "-p", str(workdir)], env)
     if r.returncode != 0:
         raise RuntimeError(f"kaggle kernels push falhou: {r.stderr.strip()[:400]}")
-    log(f"kernel enviado e em execução: {username}/{slug}")
-    return f"{username}/{slug}"
+    # O próprio push devolve a URL do kernel criado — o slug REAL (o título
+    # pode derivar slug diferente). Preferir ele ao slug declarado.
+    url = re.search(r"kaggle\.com/code/([^/\s]+/[^/\s]+)", r.stdout or "")
+    real = url.group(1) if url else f"{username}/{slug}"
+    log(f"kernel enviado e em execução: {real}")
+    return real
 
 
 def wait_complete(slug: str, env: dict, timeout_s: int = 6 * 3600, poll_s: int = 60) -> str:
