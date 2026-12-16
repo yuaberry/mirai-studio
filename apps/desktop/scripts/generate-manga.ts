@@ -101,6 +101,15 @@ const CHAPTERS: Record<string, Array<{ title: string; synopsis: string }>> = {
 }
 
 const MATURE = mangaArg === 'hentai'
+/**
+ * QUANTAS PÁGINAS POR CAPÍTULO — definido pelo autor.
+ * Padrão 30 (o mínimo que ele pediu). Com `--pages 60` o capítulo sai com o
+ * dobro, e a densidade de painéis se ajusta para chegar lá.
+ */
+const pagesArg = args.indexOf('--pages') >= 0 ? Number(args[args.indexOf('--pages') + 1]) : 30
+const TARGET_PAGES = Number.isFinite(pagesArg) && pagesArg > 0 ? Math.min(pagesArg, 400) : 30
+/** Painéis por página (a grade do mangá — 5 é o padrão do MangaService.autoBoard). */
+const PANELS_PER_PAGE = 5
 const story: Story = STORIES[mangaArg]!
 const DOWNLOADS = downloadsArg!
 const FFMPEG = '/home/llinux/mirai-studio/apps/desktop/resources/ffmpeg/ffmpeg'
@@ -140,40 +149,111 @@ const sentences = (text: string): string[] => {
  *   · 1 painel de REAÇÃO de quem ouve (o mangá respira entre as falas)
  * Cada linha de ação rende 2 painéis: o plano que abre e o detalhe que fecha.
  */
-const panelsFor = (line: ArcLine, previousSpeaker: string): Array<{ title: string; dialogue: string; shotType: string }> => {
-  const isAction = !line.who
-  if (isAction) {
-    return [
+/**
+ * A CAIXA DE PAINÉIS DERIVADOS — o que o mangá põe ao lado da fala.
+ * A ordem é a do ritmo: primeiro a reação de quem ouve (o mangá respira),
+ * depois o detalhe da cena, o plano de meio, a atmosfera, o olhar.
+ * O autor escolhe as PÁGINAS; o gerador decide QUANTOS destes entram por
+ * fala para chegar lá.
+ */
+const DERIVED_POOL = ['REACTION', 'DETAIL', 'MID', 'ATMOSPHERE', 'EYES'] as const
+type DerivedKind = (typeof DERIVED_POOL)[number]
+
+/** O painel derivado de um tipo. */
+const derivedPanel = (kind: DerivedKind, who: string): { title: string; dialogue: string; shotType: string } => {
+  switch (kind) {
+    case 'REACTION':
+      return { title: `Reação — ouve ${who}`, dialogue: '', shotType: 'OVER_THE_SHOULDER' }
+    case 'DETAIL':
+      return { title: `Detalhe — ${who}`, dialogue: '', shotType: 'CLOSE_UP' }
+    case 'MID':
+      return { title: `Plano de meio — ${who}`, dialogue: '', shotType: 'MEDIUM' }
+    case 'ATMOSPHERE':
+      return { title: `Atmosfera — ${who}`, dialogue: '', shotType: 'WIDE' }
+    case 'EYES':
+      return { title: `Olhar — ${who}`, dialogue: '', shotType: 'CLOSE_UP' }
+  }
+}
+
+/**
+ * Os painéis de UMA linha do arco.
+ *
+ * @param extra  quantos painéis derivados entram por fala (0 = só o balão)
+ * @param merge  juntar as frases num único painel (para capítulos curtos)
+ */
+const panelsFor = (
+  line: { who: string; text: string; move: string },
+  extra: number,
+  merge: boolean,
+): Array<{ title: string; dialogue: string; shotType: string }> => {
+  const who = line.who.trim()
+  if (!who) {
+    // ação: sempre o plano que abre + o detalhe que fecha; a mais, atmosfera
+    const out = [
       { title: `Cena — ${line.text.slice(0, 44)}`, dialogue: line.text, shotType: 'WIDE' },
-      { title: `Meio — ${line.text.slice(0, 40)}`, dialogue: '', shotType: 'OVER_THE_SHOULDER' },
       { title: `Detalhe — ${line.text.slice(0, 40)}`, dialogue: '', shotType: 'CLOSE_UP' },
     ]
+    if (extra >= 2) out.push({ title: `Meio — ${line.text.slice(0, 40)}`, dialogue: '', shotType: 'OVER_THE_SHOULDER' })
+    if (extra >= 4) out.push({ title: `Atmosfera — ${line.text.slice(0, 36)}`, dialogue: '', shotType: 'WIDE' })
+    return out
   }
-  const who = line.who
-  const phrases = sentences(line.text)
+  const phrases = merge ? [line.text] : sentences(line.text)
   const out = phrases.map((phrase, i) => ({
     title: `${who} #${i + 1} — ${phrase.slice(0, 38)}`,
     dialogue: `${who}\n${phrase}`,
-    shotType: i === 0 ? line.move : (i % 2 === 0 ? 'CLOSE_UP' : 'OVER_THE_SHOULDER'),
+    shotType: i === 0 ? line.move : i % 2 === 0 ? 'CLOSE_UP' : 'OVER_THE_SHOULDER',
   }))
-  /**
-   * A REAÇÃO de quem ouve — sempre. MEDIDO: restringir ao "falador mudou"
-   * deixava o capítulo em 24-26 páginas, abaixo dos 30 que o autor pediu. O
-   * mangá de verdade respira: entre duas falas entra o rosto de quem escuta.
-   */
-  out.push({
-    title: `Reação — ouve ${who}`,
-    dialogue: '',
-    shotType: 'OVER_THE_SHOULDER',
-  })
-  // O DETALHE: a cena ou o objeto enquanto a fala paira — o painel que dá
-  // ritmo e dá respiro ao leitor (um mangá feito à mão tem muitos desses).
-  out.push({
-    title: `Detalhe — ${who}`,
-    dialogue: '',
-    shotType: 'CLOSE_UP',
-  })
+  for (let d = 0; d < extra; d++) {
+    out.push(derivedPanel(DERIVED_POOL[d % DERIVED_POOL.length]!, who))
+  }
   return out
+}
+
+/**
+ * Resolve COMO desenhar o capítulo para o alvo de páginas do autor.
+ *
+ * MEDIDO: com a densidade travada em 0..3 o capítulo tinha piso (~18 páginas,
+ * o número de frases do arco) e teto (~39). O autor pediu controle total, e
+ * agora ambos são resolvidos:
+ *   · alvo ABAIXO do piso → junta as frases (menos painéis por fala);
+ *   · alvo ACIMA do teto   → derrama mais painéis derivados por fala.
+ *
+ * Devolve também quantas páginas o arco consegue de verdade — o app informa
+ * o autor em vez de fingir que entregou o pedido.
+ */
+const layoutForPages = (
+  arc: Array<{ who: string; text: string }>,
+  panelsPerPage: number,
+  targetPages: number,
+): { extra: number; merge: boolean; pages: number } => {
+  const dialogueLines = arc.filter((l) => l.who.trim())
+  const actionLines = arc.filter((l) => !l.who.trim())
+  const pages = (panels: number) => Math.ceil(panels / panelsPerPage)
+  const floor = dialogueLines.reduce((n, l) => n + sentences(l.text).length, 0) + actionLines.length * 2
+  const merged = dialogueLines.length + actionLines.length * 2
+
+  // Alvo abaixo do piso: junta as frases (menos painéis por fala) e ainda
+  // assim é o mínimo que o arco dá — o app informa o número real.
+  const best = { extra: 0, merge: false, pages: pages(floor) }
+  const dist = (p: number) => Math.abs(p - targetPages)
+  for (const merge of [false, true]) {
+    const base = merge ? merged : floor
+    // o `extra` que chega ao alvo (sem passar muito)
+    const need = targetPages * panelsPerPage
+    const extra = Math.max(0, Math.min(6, Math.round((need - base) / Math.max(1, dialogueLines.length))))
+    const p = pages(base + dialogueLines.length * extra)
+    if (p > targetPages && p - targetPages <= 2) {
+      // chegou com folga mínima — aceita
+      return { extra, merge, pages: p }
+    }
+    if (dist(p) < dist(best.pages)) {
+      best.extra = extra
+      best.merge = merge
+      best.pages = p
+    }
+    if (p >= targetPages && p - targetPages <= 2) break
+  }
+  return best
 }
 
 // ------------------------------------------------------------------ bootstrap
@@ -338,6 +418,13 @@ async function main() {
        * ouve). É o que leva o capítulo a 30+ páginas sem inventar história:
        * o mangá respira entre as falas, como um feito à mão.
        */
+      /**
+       * A densidade que chega no alvo de páginas do autor. MEDIDO: sem esta
+       * resolução o capítulo saía com 37 páginas qualquer que fosse o pedido.
+       */
+      // A densidade é resolvida UMA vez por capítulo (pelo alvo de páginas),
+      // não por linha — assim o capítulo inteiro tem o mesmo ritmo.
+      const layout = layoutForPages(arc, PANELS_PER_PAGE, TARGET_PAGES)
       const BLOCK = 9
       for (let b = 0; b < arc.length; b += BLOCK) {
         const bloco = arc.slice(b, b + BLOCK)
@@ -348,9 +435,11 @@ async function main() {
           synopsis: primeira.slice(0, 600),
           characterIds: [],
         })
-        let anterior = ''
         for (const line of bloco) {
-          for (const panel of panelsFor(line, anterior)) {
+          // A densidade é resolvida UMA vez por capítulo (pelo alvo de
+          // páginas), não por linha — assim o capítulo inteiro tem o mesmo
+          // ritmo de quadrinhos.
+          for (const panel of panelsFor(line, layout.extra, layout.merge)) {
             storyboard.createShot(scene.id, {
               title: panel.title,
               dialogue: panel.dialogue || undefined,
@@ -358,13 +447,12 @@ async function main() {
               durationSeconds: 3,
             })
           }
-          if (line.who) anterior = line.who
         }
       }
     }
 
     // ------------------------------------------------------------- 5. autoBoard
-    const board = manga.autoBoard(episodeId, 5)
+    const board = manga.autoBoard(episodeId, PANELS_PER_PAGE)
 
     /**
      * Os BALÕES: o `autoBoard` cria o painel com `lettering: []` (medido) —

@@ -11,10 +11,17 @@ export const DEMOGRAPHICS = ['SHOUNEN', 'SHOUJO', 'SEINEN', 'JOSEI', 'KODOMO', '
 export type Demographic = (typeof DEMOGRAPHICS)[number]
 
 /** What the work IS (v0.15) — lives here to keep the import graph acyclic. */
+/**
+ * O meio da obra. `WEB_NOVEL` é a novela serializada (capítulos curtos,
+ * publicados por episódio, o formato que o litor de web lê no celular) —
+ * MEDIDO: sem ela no enum, o manifesto da web novel nascia inválido e o app
+ * recusava abrir o projeto ("project.mirai has invalid content").
+ */
 export const PROJECT_MEDIUMS = [
   'ANIME',
   'MANGA',
   'LIGHT_NOVEL',
+  'WEB_NOVEL',
   'NOVEL',
   'WEBTOON',
   'OTHER',
@@ -26,6 +33,7 @@ export const MEDIUM_LABEL: Record<ProjectMedium, string> = {
   ANIME: 'Anime (animated series/film)',
   MANGA: 'Mangá (printed/digital comic)',
   LIGHT_NOVEL: 'Light Novel',
+  WEB_NOVEL: 'Web Novel (serialized novel)',
   NOVEL: 'Novel (prose fiction)',
   WEBTOON: 'Webtoon (vertical scroll comic)',
   OTHER: 'Other audiovisual/literary work',
