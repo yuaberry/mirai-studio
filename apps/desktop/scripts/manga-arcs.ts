@@ -1,0 +1,300 @@
+/**
+ * manga-arcs.ts — os ARCOS do mangá, capítulo por capítulo.
+ *
+ * POR QUE ISTO EXISTE
+ * -------------------
+ * O anime trabalha com cenas-chave e beats intercalados; o MANGÁ precisa de
+ * outro volume: um capítulo de 30 páginas (4 painéis por página) são 120
+ * painéis. A história do anime não tinha esse material — e sem ele o capítulo
+ * nascia com 2 páginas e 8 painéis, que é um rascunho, não um capítulo.
+ *
+ * FORMATO (compacto de propósito — é dados, não romance):
+ *   [quem, texto, plano]
+ * `quem` vazio = ação de cena (narração de painel).
+ */
+
+export type MangaMove = 'WIDE' | 'MEDIUM' | 'CLOSE_UP' | 'OVER_THE_SHOULDER'
+export interface ArcLine {
+  who: string
+  text: string
+  move: MangaMove
+}
+
+export const MANGA_ARCS: Record<string, ArcLine[][]> = {}
+
+/** helper curto para escrever os arcos sem ruído visual */
+const arc = (lines: Array<[string, string, MangaMove?]>): ArcLine[] =>
+  lines.map(([who, text, move]) => ({ who, text, move: move ?? 'MEDIUM' }))
+
+// ============================================================ NAGATORO (13+)
+
+MANGA_ARCS.nagatoro = [
+  // ---- Capítulo 1 — O Caderno Secreto
+  arc([
+    ['', 'A sala do clube de arte ao fim da tarde. Luz baixa entrando pelas janelas altas.', 'WIDE'],
+    ['', 'Rui está sozinho, de costas para a porta, completamente absorto no caderno.', 'MEDIUM'],
+    ['rui', 'Só mais uma página. Se eu conseguir a mão direita, o resto da cena finally funciona.', 'CLOSE_UP'],
+    ['', 'O lápis corre. A folha enche de linhas que ninguém além dele entende.', 'OVER_THE_SHOULDER'],
+    ['', 'A porta abre com um baque. Ele não repara.', 'WIDE'],
+    ['hina', 'Senpai! Eu vi você desenhando escondido no intervalo. Deixa eu ver esse mangá.', 'MEDIUM'],
+    ['', 'Rui congela. A mão fecha o caderno contra o peito.', 'CLOSE_UP'],
+    ['rui', 'Não... não é segredo. É só... um rascunho. Feio.', 'MEDIUM'],
+    ['hina', 'Rascunho feio é o meu favorito. Quantas páginas?', 'CLOSE_UP'],
+    ['rui', 'Trinta e duas. Umas vinte e nove eu vou rasgar depois.', 'MEDIUM'],
+    ['', 'Ela inclina o corpo por cima do ombro dele, o cabelo roçando a gola do uniforme.', 'OVER_THE_SHOULDER'],
+    ['hina', 'Esse é você? Esse sou eu?', 'CLOSE_UP'],
+    ['rui', 'Você... você prometeu não rir.', 'MEDIUM'],
+    ['hina', 'Eu prometo julgar. É um direito adquirido.', 'CLOSE_UP'],
+    ['', 'Ela vira a página com a ponta do lápis, lendo devagar.', 'OVER_THE_SHOULDER'],
+    ['hina', 'O traço do olho esquerdo tá melhor que o direito.', 'CLOSE_UP'],
+    ['rui', '...você notou?', 'MEDIUM'],
+    ['hina', 'Eu noto tudo, senpai. É o que dá dor de cabeça em você.', 'CLOSE_UP'],
+    ['', 'Mika aparece na porta com a câmera do clube na mão.', 'WIDE'],
+    ['mika', 'Gente. GENTE. Isso é uma cena ou um encontro?', 'MEDIUM'],
+    ['goto', 'Clube de arte fecha em dez minutos. Quem não é sócio, fora.', 'WIDE'],
+    ['hina', 'Eu sou sócia honorária. Ele assinou.', 'MEDIUM'],
+    ['rui', 'Eu não assinei nada.', 'CLOSE_UP'],
+    ['hina', 'Você assinou com o coração.', 'CLOSE_UP'],
+    ['', 'Rui cora até a orelha e volta a desenhar para esconder o rosto.', 'MEDIUM'],
+    ['', 'No canto do caderno, um rabisco novo: duas figuras pequenas, de mãos dadas.', 'CLOSE_UP'],
+    ['hina', 'Rabisco novo no canto? Eu vi.', 'CLOSE_UP'],
+    ['rui', 'Você viu tudo, menos a hora de bater na porta da próxima vez.', 'MEDIUM'],
+    ['', 'O pôr do sol entra pela janela e os dois dividem a luz sem perceber.', 'WIDE'],
+    ['', 'FIM DO CAPÍTULO 1', 'WIDE'],
+  ]),
+
+  // ---- Capítulo 2 — a Provocação tem Método
+  arc([
+    ['', 'Manhã seguinte. A biblioteca, quase vazia. Sussurros e luz de poeira.', 'WIDE'],
+    ['', 'Rui desenha de cabeça baixa. Uma sombra cai sobre o caderno.', 'MEDIUM'],
+    ['hina', 'Bom dia, senpai. Posso sentar no seu talento?', 'CLOSE_UP'],
+    ['rui', 'Você senta em tudo. É impressionante.', 'MEDIUM'],
+    ['', 'Ela senta. Chega mais perto do que a mesa permite.', 'OVER_THE_SHOULDER'],
+    ['hina', 'Hoje eu trouxe referência. Olha essa pose de mãos.', 'MEDIUM'],
+    ['', 'Ela segura o lápis com as duas mãos, mostrando o ângulo.', 'CLOSE_UP'],
+    ['rui', 'Isso é... uma pose de mãos.', 'MEDIUM'],
+    ['hina', 'É arte, senpai. Respeita.', 'CLOSE_UP'],
+    ['', 'Ele tenta desenhar. A linha sai torta.', 'CLOSE_UP'],
+    ['hina', 'Torta. Igual o dono.', 'CLOSE_UP'],
+    ['rui', 'Você falou "torto" com tom de elogio.', 'MEDIUM'],
+    ['hina', 'Eu falo tudo com tom de elogio. É o meu dom.', 'CLOSE_UP'],
+    ['', 'Ele bufa. Ela sorri. A página enche de duas linhas que agora conversam.', 'OVER_THE_SHOULDER'],
+    ['mika', 'Almoço! Eu escolhi o lugar: pertinho da janela, luz de manhã.', 'WIDE'],
+    ['goto', 'Você escolheu pertinho da cozinha. Luz de fritura.', 'MEDIUM'],
+    ['hina', 'Senpai vem comigo. Preciso continuar a pesquisa de mãos.', 'CLOSE_UP'],
+    ['rui', 'A pesquisa é de duas horas. Não tem mãos suficientes no mundo.', 'MEDIUM'],
+    ['', 'Pátio da escola. O sol de meio-dia estourando nas folhas.', 'WIDE'],
+    ['', 'Rui desenha. Hina posa. Sem que nenhum dos dois admita.', 'MEDIUM'],
+    ['hina', 'Assim? Com o cotovelo pra cima?', 'CLOSE_UP'],
+    ['rui', 'Assim.', 'CLOSE_UP'],
+    ['hina', 'Você tá corando.', 'CLOSE_UP'],
+    ['rui', 'É o sol.', 'MEDIUM'],
+    ['hina', 'É o sol MAIS eu.', 'CLOSE_UP'],
+    ['', 'O lápis para. Ele olha. Ela desvia primeiro — pela primeira vez.', 'CLOSE_UP'],
+    ['', 'O vento move o cabelo dela entre os dois. Ninguém afasta.', 'OVER_THE_SHOULDER'],
+    ['mika', 'FOTOGRAFANDO. Alguém avisa os dois que isso é praticamente um date?', 'MEDIUM'],
+    ['rui', 'NÃO FOTOGRAFA.', 'WIDE'],
+    ['', 'FIM DO CAPÍTULO 2', 'WIDE'],
+  ]),
+
+  // ---- Capítulo 3 — o Festival
+  arc([
+    ['', 'Duas semanas antes do festival. O clube está virado do avesso.', 'WIDE'],
+    ['', 'Pilhas de folhas, cartazes pela metade, três potes de tinta vazios.', 'MEDIUM'],
+    ['mika', 'A antologia precisa de capa até sexta. Alguém tem ideia que não seja flores?', 'MEDIUM'],
+    ['goto', 'A capa é do Rui. Sempre foi.', 'CLOSE_UP'],
+    ['rui', 'Eu não faço capa. Eu faço o que está dentro e ninguém vê de fora.', 'MEDIUM'],
+    ['hina', 'Então faz com medo. O medo dá a melhor capa.', 'CLOSE_UP'],
+    ['', 'Rui olha para a pilha de páginas dele. Todas sem nome.', 'OVER_THE_SHOULDER'],
+    ['rui', 'Sem nome nenhum. Trinta e duas páginas e nenhuma assinatura.', 'CLOSE_UP'],
+    ['hina', 'Você tem medo de alguém ler errado.', 'CLOSE_UP'],
+    ['rui', 'Eu tenho medo de lerem certo.', 'MEDIUM'],
+    ['', 'O clube em silêncio. Só o barulho da tesoura da Mika.', 'WIDE'],
+    ['', 'Noite. Rui sozinho no clube. A cidade acesa atrás da janela.', 'WIDE'],
+    ['rui', 'Uma página. Só mais uma página com nome.', 'CLOSE_UP'],
+    ['', 'Ele desenha até o lápis sumir na folha. A tinta seca sozinha.', 'OVER_SHOULDER' as MangaMove],
+    ['', 'Manhã. Hina chega primeiro e encontra o caderno aberto.', 'MEDIUM'],
+    ['', 'Na página nova, uma única figura. Ela. Inteira, de pé, sem pose.', 'CLOSE_UP'],
+    ['hina', '...você me desenhou de verdade.', 'CLOSE_UP'],
+    ['rui', 'Eu desenho tudo que vejo. Você é o que eu mais vejo.', 'CLOSE_UP'],
+    ['', 'O som do corredor enchendo de gente. O festival começou.', 'WIDE'],
+    ['mika', 'A fila! A fila dá a volta no prédio. Isso é normal?', 'WIDE'],
+    ['hina', 'Pro senpai? É sempre assim.', 'CLOSE_UP'],
+    ['rui', 'Eu vou desmaiar antes da abertura.', 'MEDIUM'],
+    ['goto', 'Você não vai desmaiar. Você vai sobreviver. É diferente.', 'MEDIUM'],
+    ['', 'A porta se abre. A sala enche de gente em cinco segundos.', 'WIDE'],
+    ['', 'Uma criança aponta para a página da Hina e ri.', 'CLOSE_UP'],
+    ['', 'Rui espera o riso. Ele não vem como riso.', 'CLOSE_UP'],
+    ['', '“Aquele é você?” alguém pergunta. “Ficou parecida.”', 'MEDIUM'],
+    ['hina', 'Ficou é elogio. Obrigada, pequeno.', 'CLOSE_UP'],
+    ['', 'A noite cai. As luzes de papel balançam no corredor.', 'WIDE'],
+    ['', 'Rui assina, finalmente, no rodapé da última página.', 'CLOSE_UP'],
+    ['', 'FIM DO CAPÍTULO 3', 'WIDE'],
+  ]),
+
+  // ---- Capítulo 4 — Assinar com o Nome
+  arc([
+    ['', 'A manhã depois do festival. O clube vazio, os cartazes caídos.', 'WIDE'],
+    ['', 'Rui arruma as folhas uma por uma, como quem arruma um quarto depois de uma festa.', 'MEDIUM'],
+    ['hina', 'Você dormiu aqui?', 'CLOSE_UP'],
+    ['rui', 'Um pouco. Achei que ia acordar com coragem.', 'MEDIUM'],
+    ['hina', 'E acordou?', 'CLOSE_UP'],
+    ['rui', 'Acordei com você. É melhor.', 'CLOSE_UP'],
+    ['', 'Ela senta no chão ao lado dele, de pernas cruzadas.', 'MEDIUM'],
+    ['hina', 'A segunda edição. Vai ter?', 'CLOSE_UP'],
+    ['rui', 'Se eu reassinar o nome sem tremer, tem.', 'MEDIUM'],
+    ['', 'Ela pega o caderno. Abre na primeira página que ele desenhou.', 'OVER_THE_SHOULDER'],
+    ['hina', 'Essa aqui. A que eu ri.', 'CLOSE_UP'],
+    ['rui', 'Todo mundo ri dessa.', 'MEDIUM'],
+    ['hina', 'Eu não ri. Eu perguntei o preço.', 'CLOSE_UP'],
+    ['', 'Rui ri. A primeira risada alta dele em trinta e duas páginas.', 'CLOSE_UP'],
+    ['mika', 'Editores! Tem uma livraria que vai expor se a segunda edição sair.', 'WIDE'],
+    ['goto', 'A gente entrega até quando?', 'MEDIUM'],
+    ['mika', 'Sexta. Com nome na capa.', 'WIDE'],
+    ['rui', 'Nome na capa.', 'CLOSE_UP'],
+    ['', 'A quinta-feira à noite. O clube com duas cadeiras e uma lâmpada.', 'WIDE'],
+    ['hina', 'Me deixa desenhar uma página.', 'CLOSE_UP'],
+    ['rui', 'Você desenha?', 'MEDIUM'],
+    ['hina', 'Eu rabisco. É diferente. E hoje eu quero rabiscar contigo.', 'CLOSE_UP'],
+    ['', 'Ela desenha torto. Ele conserta o traço. Ela desenha por cima.', 'OVER_THE_SHOULDER'],
+    ['rui', 'Isso está uma porcura linda.', 'CLOSE_UP'],
+    ['hina', 'Obrigada, senpai. Aprendi com você.', 'CLOSE_UP'],
+    ['', 'Sexta. O sol da manhã na página final, assinada por dois nomes.', 'WIDE'],
+    ['', 'Rui fecha o caderno. A mão não treme.', 'CLOSE_UP'],
+    ['', 'Hina fica na porta, com o cabelo bagunçado de propósito.', 'MEDIUM'],
+    ['hina', 'Capítulo 5, senpai.', 'CLOSE_UP'],
+    ['rui', 'A gente faz junto?', 'CLOSE_UP'],
+    ['hina', 'A gente sempre fez. Você só demorou pracreditar.', 'CLOSE_UP'],
+    ['', 'Os dois saem juntos para a rua de sol. O caderno entre eles.', 'WIDE'],
+    ['', 'FIM DO CAPÍTULO 4', 'WIDE'],
+  ]),
+]
+
+// ================================================================ HENTAI (+18)
+
+MANGA_ARCS.hentai = [
+  // ---- Capítulo 1 — a Modelo e o Caderno
+  arc([
+    ['', 'A noite no clube de arte. Só uma lâmpada acesa no fundo da sala.', 'WIDE'],
+    ['', 'Soma está sozinho, de costas, com o caderno no colo.', 'MEDIUM'],
+    ['soma', 'A pose da mão ainda não presta. Preciso de referência melhor.', 'CLOSE_UP'],
+    ['', 'A porta se fecha devagar. Ele não repara.', 'WIDE'],
+    ['ayane', 'Referência? Eu tenho. E disponibilidade total hoje.', 'MEDIUM'],
+    ['', 'Soma congela. O caderno fecha contra o peito.', 'CLOSE_UP'],
+    ['soma', 'Ayane... é seminário particular. Não deviam ter modelos.', 'MEDIUM'],
+    ['ayane', 'E não tem. Tem eu. Que se ofereceu.', 'CLOSE_UP'],
+    ['', 'Ela tira o casaco e senta no tamborete do fundo da sala.', 'OVER_THE_SHOULDER'],
+    ['ayane', 'O tema da exposição é o corpo, né? Então vamos estudar o corpo.', 'CLOSE_UP'],
+    ['soma', 'Você tá falando de nu artístico.', 'MEDIUM'],
+    ['ayane', 'Tô falando do que você desenha quando acha que ninguém vê.', 'CLOSE_UP'],
+    ['', 'A lâmpada projeta a sombra dela na parede, maior que ela.', 'WIDE'],
+    ['ayane', 'Pode começar. Pelo ombro.', 'CLOSE_UP'],
+    ['', 'O lápis corre. A primeira linha sai limpa.', 'CLOSE_UP'],
+    ['soma', 'Ombro. Certo. E agora?', 'MEDIUM'],
+    ['ayane', 'Agora você decide quanto tempo eu fico assim.', 'CLOSE_UP'],
+    ['', 'A linha dele para. A mão fica a dois centímetros do papel.', 'CLOSE_UP'],
+    ['ayane', 'Escola, se você não segurar meu queixo eu vou rir.', 'MEDIUM'],
+    ['', 'Ela segura o queixo dele. O lápis cai no chão.', 'CLOSE_UP'],
+    ['soma', 'Isso... isso tá saindo do temário.', 'MEDIUM'],
+    ['ayane', 'O temário é meu. Hoje eu mudo.', 'CLOSE_UP'],
+    ['', 'A porta do corredor range. Os dois congelam.', 'WIDE'],
+    ['natsu', 'Tem gente no clube? Achei que tivesse ouvido vozes.', 'WIDE'],
+    ['ayane', 'Voz nenhuma. É o vento.', 'CLOSE_UP'],
+    ['natsu', 'Vento desenhando? Tô jurando que ouvi lápis.', 'MEDIUM'],
+    ['soma', 'É... o vento com lápis. Boa noite.', 'CLOSE_UP'],
+    ['', 'A porta fecha. Os dois voltam a se encarar no escuro.', 'MEDIUM'],
+    ['ayane', 'O vento foi embora. A gente continua?', 'CLOSE_UP'],
+    ['', 'Ela volta ao tamborete. Dessa vez, mais perto do papel dele.', 'OVER_THE_SHOULDER'],
+    ['', 'FIM DO CAPÍTULO 1', 'WIDE'],
+  ]),
+
+  // ---- Capítulo 2 — Pose Depois da Pose
+  arc([
+    ['', 'Noite seguinte. A mesma lâmpada, a mesma sala, outra pose.', 'WIDE'],
+    ['ayane', 'De pé. Os dois braços acima da cabeça.', 'MEDIUM'],
+    ['', 'Soma desenha. O lápis agora não hesita.', 'CLOSE_UP'],
+    ['soma', 'Assim?', 'MEDIUM'],
+    ['ayane', 'Assim. E para.', 'CLOSE_UP'],
+    ['', 'Ela desce o braço devagar. A folha enche sozinha.', 'OVER_THE_SHOULDER'],
+    ['ayane', 'Essa pose dura mais que a anterior.', 'CLOSE_UP'],
+    ['soma', 'A anterior foi rápida porque eu tava com vergonha.', 'MEDIUM'],
+    ['ayane', 'E agora?', 'CLOSE_UP'],
+    ['soma', 'Agora eu quero acertar.', 'CLOSE_UP'],
+    ['', 'Ela muda de poses sem ele pedir. Cada uma mais difícil de segurar.', 'OVER_THE_SHOULDER'],
+    ['ayane', 'Uma última. Sentada, de frente.', 'CLOSE_UP'],
+    ['', 'O lápis trava. A linha some do papel.', 'CLOSE_UP'],
+    ['soma', 'Essa eu... não consigo.', 'MEDIUM'],
+    ['ayane', 'Consegue. Só não tá olhando.', 'CLOSE_UP'],
+    ['', 'Ela chega o rosto perto do papel, pelo lado dele.', 'CLOSE_UP'],
+    ['ayane', 'Aqui. Agora olha.', 'CLOSE_UP'],
+    ['', 'O lápis volta. E não para até a página fechar.', 'CLOSE_UP'],
+    ['', 'Ela se levanta. O tamborete fica vazio no meio da sala.', 'WIDE'],
+    ['ayane', 'Amanhã tem mais?', 'CLOSE_UP'],
+    ['soma', 'Tem.', 'CLOSE_UP'],
+    ['ayane', 'Então hoje eu fico até acabar a página.', 'CLOSE_UP'],
+    ['', 'A madrugada chega sem os dois verem a hora.', 'WIDE'],
+    ['', 'FIM DO CAPÍTULO 2', 'WIDE'],
+  ]),
+
+  // ---- Capítulo 3 — a Antologia Não Publicada
+  arc([
+    ['', 'A manhã seguinte. Soma sozinho na sala, cercado de folhas.', 'WIDE'],
+    ['', 'As páginas da noite anterior espalhadas no chão.', 'MEDIUM'],
+    ['soma', 'Isso não pode entrar na antologia. Nenhuma linha disso.', 'CLOSE_UP'],
+    ['mika', 'Não entra onde? Eu já vi três.', 'WIDE'],
+    ['soma', 'Você entrou quando?', 'MEDIUM'],
+    ['mika', 'Quando a porta estava aberta e a luz acesa. Isso se chama convite.', 'CLOSE_UP'],
+    ['natsu', 'Eu ouvi a porta. E ouvi o lápis cair.', 'WIDE'],
+    ['soma', 'Pessoal, por favor...', 'MEDIUM'],
+    ['mika', 'As aulas de modelo particular tão rendendo, hein.', 'CLOSE_UP'],
+    ['', 'Ayane aparece na porta com o casaco dele no ombro.', 'MEDIUM'],
+    ['ayane', 'Rendendo o quê, exatamente?', 'CLOSE_UP'],
+    ['mika', 'Arte, Ayane. Só arte.', 'MEDIUM'],
+    ['ayane', 'Então bota na antologia. Como arte.', 'CLOSE_UP'],
+    ['soma', 'Sem chance.', 'CLOSE_UP'],
+    ['ayane', 'Com chance. E com meu nome junto, se você quiser.', 'CLOSE_UP'],
+    ['', 'O clube em silêncio. Ninguém respira.', 'WIDE'],
+    ['soma', '...o seu nome?', 'MEDIUM'],
+    ['ayane', 'Duas assinaturas. Um caderno. A gente já meteu as mãos no mesmo papel.', 'CLOSE_UP'],
+    ['', 'Soma olha para a pilha. Depois para ela.', 'CLOSE_UP'],
+    ['soma', 'Uma página. Só aquela de ontem à noite.', 'CLOSE_UP'],
+    ['ayane', 'Aquela.', 'CLOSE_UP'],
+    ['mika', 'GENTE. Isso é mais intenso que a exposição inteira.', 'WIDE'],
+    ['natsu', 'Eu vou buscar café. Muito café.', 'WIDE'],
+    ['', 'A noite cai de novo no clube. As folhas voltam para o caderno.', 'WIDE'],
+    ['', 'A página escolhida fica por cima de todas.', 'CLOSE_UP'],
+    ['', 'FIM DO CAPÍTULO 3', 'WIDE'],
+  ]),
+
+  // ---- Capítulo 4 — o Nome no Rodapé
+  arc([
+    ['', 'Véspera da entrega. O clube com duas cadeiras e uma lâmpada.', 'WIDE'],
+    ['soma', 'Falta a última página. E eu não sei desenhar ela.', 'MEDIUM'],
+    ['ayane', 'Desenha o que sobrou.', 'CLOSE_UP'],
+    ['soma', 'Sobrou o quê?', 'MEDIUM'],
+    ['ayane', 'O que a gente combinou sem falar.', 'CLOSE_UP'],
+    ['', 'Ela senta no chão, de costas para a cadeira dele.', 'MEDIUM'],
+    ['ayane', 'Assim. De costas. Sem pose.', 'CLOSE_UP'],
+    ['', 'Soma desenha. Devagar. Como quem escreve com cuidado.', 'OVER_THE_SHOULDER'],
+    ['soma', 'De costas é mais difícil. Dá pra ver tudo que a pessoa esconde.', 'CLOSE_UP'],
+    ['ayane', 'Então olha.', 'CLOSE_UP'],
+    ['', 'A linha desce a coluna dela e não para.', 'CLOSE_UP'],
+    ['mika', 'A editora ligou. Quer a capa até meia-noite.', 'WIDE'],
+    ['soma', 'Capa?', 'MEDIUM'],
+    ['mika', 'Capa. Do livro que vocês dois vão assinar.', 'WIDE'],
+    ['ayane', 'A gente assina o quê, exatamente?', 'CLOSE_UP'],
+    ['mika', 'O nome de vocês dois. No rodapé. Igual na página.', 'MEDIUM'],
+    ['', 'Soma olha para a última folha. Para ela. Para a folha.', 'CLOSE_UP'],
+    ['soma', 'Botão o seu nome primeiro.', 'CLOSE_UP'],
+    ['ayane', 'Por quê?', 'CLOSE_UP'],
+    ['soma', 'Porque você começou essa página antes de mim.', 'CLOSE_UP'],
+    ['', 'Ela pega o lápis. Assina. Devolve.', 'CLOSE_UP'],
+    ['', 'Soma assina embaixo. A mão não treme.', 'CLOSE_UP'],
+    ['ayane', 'Capítulo 5?', 'CLOSE_UP'],
+    ['soma', 'A gente faz junto?', 'CLOSE_UP'],
+    ['ayane', 'A gente sempre fez. Você só demorou pra aceitar.', 'CLOSE_UP'],
+    ['', 'Os dois saem juntos para a rua de amanhecer.', 'WIDE'],
+    ['', 'O caderno entre os dois, fechado.', 'WIDE'],
+    ['', 'FIM DO CAPÍTULO 4', 'WIDE'],
+  ]),
+]

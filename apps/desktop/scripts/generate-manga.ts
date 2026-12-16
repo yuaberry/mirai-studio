@@ -34,7 +34,9 @@ import {
   type MangaService,
 } from '@mirai/core'
 import { ProjectConfig, type ProjectMedium } from '@mirai/shared'
-import { STORIES, type Story, type StoryScene, type StoryCharacter } from './story-data'
+import { STORIES, type Story } from './story-data'
+import { MANGA_ARCS, type ArcLine } from './manga-arcs'
+import { MANGA_ARCS_EXT } from './manga-arcs-extra'
 
 // ------------------------------------------------------------------ argumentos
 
@@ -114,6 +116,64 @@ const pickShotType = (text: string): 'WIDE' | 'MEDIUM' | 'CLOSE_UP' | 'OVER_THE_
   if (/olha|olhou|encara|fita/i.test(t)) return 'CLOSE_UP'
   if (/sussurr|baixo|segredo|conta/i.test(t)) return 'OVER_THE_SHOULDER'
   return 'MEDIUM'
+}
+
+/**
+ * Quebra uma fala nas SUAS FRASES — cada uma vira um painel com o seu balão.
+ * MEDIDO e pedido pelo autor: "mais painéis e balões por fala, se houver mais
+ * de uma fala do personagem na fala". Sem isso, um parágrafo inteiro caberia
+ * num único balão, o que não é como um mangá é desenhado.
+ */
+const sentences = (text: string): string[] => {
+  const parts = text
+    .split(/(?<=[.!?])\s+|(?<=…)\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+  return parts.length > 0 ? parts : [text]
+}
+
+/**
+ * A DECOMPOSIÇÃO de uma linha do arco em PAINÉS — o ritmo de mangá.
+ *
+ * Cada linha de diálogo rende:
+ *   · 1 painel por FRASE (o balão daquela frase)
+ *   · 1 painel de REAÇÃO de quem ouve (o mangá respira entre as falas)
+ * Cada linha de ação rende 2 painéis: o plano que abre e o detalhe que fecha.
+ */
+const panelsFor = (line: ArcLine, previousSpeaker: string): Array<{ title: string; dialogue: string; shotType: string }> => {
+  const isAction = !line.who
+  if (isAction) {
+    return [
+      { title: `Cena — ${line.text.slice(0, 44)}`, dialogue: line.text, shotType: 'WIDE' },
+      { title: `Meio — ${line.text.slice(0, 40)}`, dialogue: '', shotType: 'OVER_THE_SHOULDER' },
+      { title: `Detalhe — ${line.text.slice(0, 40)}`, dialogue: '', shotType: 'CLOSE_UP' },
+    ]
+  }
+  const who = line.who
+  const phrases = sentences(line.text)
+  const out = phrases.map((phrase, i) => ({
+    title: `${who} #${i + 1} — ${phrase.slice(0, 38)}`,
+    dialogue: `${who}\n${phrase}`,
+    shotType: i === 0 ? line.move : (i % 2 === 0 ? 'CLOSE_UP' : 'OVER_THE_SHOULDER'),
+  }))
+  /**
+   * A REAÇÃO de quem ouve — sempre. MEDIDO: restringir ao "falador mudou"
+   * deixava o capítulo em 24-26 páginas, abaixo dos 30 que o autor pediu. O
+   * mangá de verdade respira: entre duas falas entra o rosto de quem escuta.
+   */
+  out.push({
+    title: `Reação — ouve ${who}`,
+    dialogue: '',
+    shotType: 'OVER_THE_SHOULDER',
+  })
+  // O DETALHE: a cena ou o objeto enquanto a fala paira — o painel que dá
+  // ritmo e dá respiro ao leitor (um mangá feito à mão tem muitos desses).
+  out.push({
+    title: `Detalhe — ${who}`,
+    dialogue: '',
+    shotType: 'CLOSE_UP',
+  })
+  return out
 }
 
 // ------------------------------------------------------------------ bootstrap
@@ -239,13 +299,23 @@ async function main() {
   const chapters = CHAPTERS[mangaArg]!
   const entregues: Array<{ title: string; pages: number; panels: number; zip: string; lettering: string }> = []
 
-  for (let c = 0; c < chapters.length; c++) {
-    const chapter = chapters[c]!
-    const scenesDaHistoria: StoryScene[] = story.scenes.slice(
-      Math.floor((c * story.scenes.length) / chapters.length),
-      Math.ceil(((c + 1) * story.scenes.length) / chapters.length),
-    )
-    if (scenesDaHistoria.length === 0) continue
+  // Os ARCOS deste mangá (um por capítulo) — é o material que dá 30+ páginas.
+  /**
+   * O arco completo do capítulo = a primeira metade + a segunda. Sem a
+   * segunda, o capítulo parava em ~16 páginas (medido) — abaixo dos 30 que o
+   * autor pediu.
+   */
+  const arcs = (MANGA_ARCS[mangaArg] ?? []).map((half, i) => [
+    ...half,
+    ...(MANGA_ARCS_EXT[mangaArg]?.[i] ?? []),
+  ])
+  const totalCaps = Math.max(chapters.length, arcs.length)
+
+  for (let c = 0; c < totalCaps; c++) {
+    const chapter = chapters[c] ?? { title: `Capítulo ${c + 1}`, synopsis: story.premise }
+    // O arco deste capítulo; sem arco, o mangá não tem página.
+    const arc = arcs[c] ?? []
+    if (arc.length === 0) continue
 
     const eps = creative.listEpisodes()
     let episodeId: string
@@ -262,32 +332,39 @@ async function main() {
         synopsis: chapter.synopsis,
       })
       episodeId = ep.id
-      // as cenas deste capítulo
-      for (const sc of scenesDaHistoria) {
+      /**
+       * O arco vira CENAS em blocos de 9 linhas (um "momento" por cena), e
+       * cada LINHA vira 2-4 PAINÉIS pela decomposição (frases + reação de quem
+       * ouve). É o que leva o capítulo a 30+ páginas sem inventar história:
+       * o mangá respira entre as falas, como um feito à mão.
+       */
+      const BLOCK = 9
+      for (let b = 0; b < arc.length; b += BLOCK) {
+        const bloco = arc.slice(b, b + BLOCK)
+        const primeira = bloco[0]!.text
         const scene = creative.createScene(episodeId, {
-          title: `${sc.loc} — ${sc.time}`,
-          locationId: locations.find((l) => l.name === sc.loc)?.id,
-          timeOfDay: sc.time,
-          synopsis: sc.lines.map((l) => `${l.who}: ${l.text}`).join('\n').slice(0, 600),
+          title: `${chapter.title} — painel ${b + 1}..${Math.min(b + BLOCK, arc.length)}`,
+          timeOfDay: MATURE ? 'NIGHT' : c % 2 === 0 ? 'DAY' : 'DUSK',
+          synopsis: primeira.slice(0, 600),
           characterIds: [],
         })
-        // Os shots = as falas da cena, na ordem (é o que o autoBoard vira
-        // painel). MEDIDO: createShot recebe (sceneId, input) e o input NÃO
-        // tem `orderIndex` nem `sceneId` — a ordem é a da inserção, e passar
-        // os campos errados dava "Too few parameter values were provided".
-        for (const line of sc.lines) {
-          storyboard.createShot(scene.id, {
-            title: `${line.who} — ${line.text.slice(0, 40)}`,
-            dialogue: `${line.who}\n${line.text}`,
-            shotType: pickShotType(line.text),
-            durationSeconds: 3,
-          })
+        let anterior = ''
+        for (const line of bloco) {
+          for (const panel of panelsFor(line, anterior)) {
+            storyboard.createShot(scene.id, {
+              title: panel.title,
+              dialogue: panel.dialogue || undefined,
+              shotType: panel.shotType,
+              durationSeconds: 3,
+            })
+          }
+          if (line.who) anterior = line.who
         }
       }
     }
 
     // ------------------------------------------------------------- 5. autoBoard
-    const board = manga.autoBoard(episodeId, 4)
+    const board = manga.autoBoard(episodeId, 5)
 
     /**
      * Os BALÕES: o `autoBoard` cria o painel com `lettering: []` (medido) —
@@ -297,7 +374,15 @@ async function main() {
      * (grito = balão de explosão, sussurro = balão trêmulo).
      */
     const personagemPorNome = new Map(cast.map((c) => [c.name, c.id]))
-    const bubbleKind = (text: string): 'SPEECH' | 'SHOUT' | 'WHISPER' | 'THOUGHT' => {
+    /**
+   * O tipo do balão pelo CONTEÚDO e por quem fala.
+   * MEDIDO: linha de AÇÃO (narração de cena, `who` vazio) estava caindo em
+   * balão de fala — "Manhã seguinte. A biblioteca, quase vazia" virava um
+   * sussurro dentro de balão. Narração de cena é `NARRATION` (caixa de
+   * legenda), sem personagem.
+   */
+    const bubbleKind = (text: string, who: string): 'NARRATION' | 'SPEECH' | 'SHOUT' | 'WHISPER' | 'THOUGHT' => {
+      if (!who) return 'NARRATION'
       const t = text.toLowerCase()
       if (/grita|berra|explode|não aguento|sai de perto/i.test(t)) return 'SHOUT'
       if (/sussurr|baixo|segredo|ninguém pode|entre nós/i.test(t)) return 'WHISPER'
@@ -316,15 +401,24 @@ async function main() {
           .get(panel.shotId) as { dialogue: string | null } | undefined
         const dialogue = (shot?.dialogue ?? '').trim()
         if (!dialogue) continue
-        const [who, ...resto] = dialogue.split('\n')
-        const text = (resto.join('\n') || who || '').trim()
+        /**
+         * MEDIDO: o `split('\n')` assumia "quem\ntexto". Numa linha de AÇÃO a
+         * fala é só o texto (sem o "quem"), então o texto INTEIRO entrava no
+         * lugar do nome e a narração de cena nascia como balão de fala.
+         * Sem newline = narração, com newline = (quem, texto).
+         */
+        const hasSpeaker = dialogue.includes('\n')
+        const [whoLine, ...resto] = dialogue.split('\n')
+        const who = (hasSpeaker ? (whoLine ?? '') : '').trim()
+        const text = (hasSpeaker ? resto.join('\n') : (whoLine ?? '')).trim()
         if (!text) continue
         manga.updatePanel(panel.id, {
           shotId: panel.shotId,
           lettering: [
             {
-              kind: bubbleKind(text),
-              characterId: personagemPorNome.get((who ?? '').trim()),
+              kind: bubbleKind(text, (who ?? '').trim()),
+              // Narração de cena não tem personagem (e o balão fica solto).
+              characterId: (who ?? '').trim() ? personagemPorNome.get((who ?? '').trim()) : undefined,
               text,
               x: 0.5,
               y: 0.14,
